@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="color-scheme" content="dark">
+  <title>mox 1 | التحويل وسجل الرصيد</title>
+  <link rel="icon" href="../assets/logo.png">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main id="mox1Workspace" class="workspace">
+    <header class="hero">
+      <div class="hero-copy">
+        <span class="brand" dir="ltr">mox <b>1</b></span>
+        <h1>تحويل الرسائل وسجل الرصيد</h1>
+        <p>استخرج عمليات الشراء من رسائل البنك وراجع مبالغها قبل تسجيلها.</p>
+      </div>
+      <div class="hero-balance">
+        <span>الرصيد الحالي</span>
+        <strong id="heroBalance" dir="ltr">0.00 <small>SAR</small></strong>
+        <button type="button" data-open-tab="history">عرض سجل الرصيد</button>
+      </div>
+    </header>
+    <a class="back-link" href="../">الرجوع إلى MOX‑V4</a>
+
+    <nav class="tabs" aria-label="أقسام mox 1" role="tablist">
+      <button type="button" id="tab-convert" role="tab" aria-selected="true" aria-controls="pane-convert" data-tab="convert">التحويل</button>
+      <button type="button" id="tab-results" role="tab" aria-selected="false" aria-controls="pane-results" data-tab="results" tabindex="-1">النتائج <span id="resultCount" hidden></span></button>
+      <button type="button" id="tab-history" role="tab" aria-selected="false" aria-controls="pane-history" data-tab="history" tabindex="-1">السجل</button>
+    </nav>
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <details id="ratePanel" class="card rates">
+      <summary><span>أسعار التحويل</span><small id="rateSummary"></small></summary>
+      <form id="rateForm" class="rates-form">
+        <label>الجنيه لكل ريال (ثابت)<input id="rateSarEgp" type="number" min="0.0001" step="any" required inputmode="decimal"></label>
+        <label>الجنيه لكل دولار (ثابت)<input id="rateEgpUsd" type="number" min="0.0001" step="any" required inputmode="decimal"></label>
+        <button class="button primary" type="submit">حفظ الأسعار الثابتة</button>
+      </form>
+      <div class="rate-footer">
+        <button class="button secondary" id="refreshRates" type="button">تحديث أسعار السوق</button>
+        <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">أسعار السوق من ExchangeRate‑API</a>
+      </div>
+    </details>
+
+    <section id="pane-convert" role="tabpanel" aria-labelledby="tab-convert">
+      <div class="entry-layout">
+        <form id="convertForm" class="card compose">
+          <div class="section-head">
+            <div><h2>رسائل البنك</h2><p>الصق الرسائل كلها مرة واحدة. تقدر تراجع كل عملية قبل ما تحفظها.</p></div>
+            <button class="button secondary" type="button" id="pasteMessages">لصق الرسائل</button>
+          </div>
+          <label class="sr-only" for="messages">نص رسائل البنك</label>
+          <textarea id="messages" maxlength="300000" placeholder="الصق هنا رسائل الشراء اللي وصلتك من البنك…" spellcheck="false" autocomplete="off"></textarea>
+          <div class="compose-meta">
+            <span id="draftMeta">المسودة بتتحفظ على الجهاز ده</span>
+            <button class="text-button" type="button" id="clearDraft" disabled>مسح النص</button>
+          </div>
+          <div class="actions">
+            <button class="button primary" type="submit">تحويل الرسائل</button>
+            <button class="button secondary" type="button" id="loadExample">جرّب مثال</button>
+          </div>
+        </form>
+        <aside class="entry-tools">
+          <div class="card shortcut">
+            <h2>إدخال بدون رسالة</h2>
+            <p>أضف عملية بعملة مختلفة، أو سجّل إضافة أو خصم مباشر بالريال.</p>
+            <button class="button secondary" type="button" data-open-manual="conversion">إضافة عملية للتحويل</button>
+            <button class="text-button" type="button" data-open-manual="balance">تعديل الرصيد يدويًا</button>
+          </div>
+          <div class="card shortcut">
+            <h2>عندك سجل على moxx3؟</h2>
+            <p>نزّل نسخة احتياطية من الموقع القديم واستوردها هنا. العمليات المستوردة تُضاف للسجل الحالي.</p>
+            <button class="text-button" type="button" data-import-backup>استيراد نسخة احتياطية</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="pane-results" role="tabpanel" aria-labelledby="tab-results" hidden>
+      <div id="resultEmpty" class="card empty"><h2>لسه مفيش نتائج</h2><p>حوّل رسائل البنك أو ضيف عملية يدويًا.</p><button class="button secondary" type="button" data-open-tab="convert">فتح التحويل</button></div>
+      <div id="resultContent" class="stack" hidden>
+        <div class="metrics" aria-label="إجماليات العمليات المختارة">
+          <div class="metric highlight"><span>المختار بالريال الثابت</span><strong id="selectedSar" dir="ltr">0.00 <small>SAR</small></strong></div>
+          <div class="metric"><span>يعادل بالجنيه الثابت</span><strong id="selectedEgp" dir="ltr">0.00 <small>EGP</small></strong></div>
+          <div class="metric"><span>المختار بالجنيه بسعر السوق</span><strong id="selectedMarket" dir="ltr">0.00 <small>EGP</small></strong></div>
+        </div>
+        <details id="skippedPanel" class="card warning" hidden><summary id="skippedSummary"></summary><pre id="skippedMessages"></pre></details>
+        <div class="card save-bar" id="saveBar">
+          <label>طريقة التسجيل
+            <select id="saveType"><option value="deduct">خصم من الرصيد</option><option value="add">إضافة إلى الرصيد</option></select>
+          </label>
+          <button id="saveSelection" class="button primary" type="button" disabled>حفظ المختار</button>
+          <button id="copySar" class="button secondary" type="button" disabled>نسخ مبالغ الريال</button>
+        </div>
+        <div class="card">
+          <div class="section-head">
+            <div><h2>مراجعة العمليات</h2><p id="selectionMeta"></p></div>
+            <button class="button secondary" type="button" data-open-manual="conversion">إضافة عملية</button>
+          </div>
+          <div class="list-tools">
+            <label class="search-field"><span class="sr-only">ابحث في النتائج</span><input id="resultSearch" type="search" placeholder="ابحث باسم التاجر أو العملة"></label>
+            <label><span class="sr-only">ترتيب النتائج</span><select id="resultSort"><option value="">ترتيب الرسائل</option><option value="amount">المبلغ الأعلى أولًا</option><option value="merchant">ترتيب حسب التاجر</option></select></label>
+            <button id="selectEligible" class="text-button" type="button">حدد النتائج الجديدة</button>
+            <button id="clearSelection" class="text-button" type="button">إلغاء التحديد</button>
+            <button id="exportResults" class="text-button" type="button">تنزيل النتائج CSV</button>
+          </div>
+          <div id="resultList" class="records"></div>
+          <div id="resultPages" class="pager" hidden></div>
+          <button id="reviewSelection" class="text-button review-link" type="button">راجع الاختيار والحفظ</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+      <div class="stack">
+        <div class="metrics" aria-label="ملخص سجل الرصيد">
+          <div class="metric highlight"><span>الرصيد الحالي</span><strong id="historyBalance" dir="ltr">0.00 <small>SAR</small></strong></div>
+          <div class="metric"><span>إجمالي الإضافات</span><strong id="historyAdded" dir="ltr">0.00 <small>SAR</small></strong></div>
+          <div class="metric"><span>إجمالي الخصم</span><strong id="historyDeducted" dir="ltr">0.00 <small>SAR</small></strong></div>
+        </div>
+        <article class="card">
+          <div class="section-head">
+            <div><h2>سجل الرصيد</h2><p id="historyMeta"></p></div>
+            <button class="button primary" type="button" data-open-manual="balance">إضافة أو خصم رصيد</button>
+          </div>
+          <div class="history-tools">
+            <label class="search-field"><span class="sr-only">بحث في السجل</span><input type="search" id="historySearch" placeholder="ابحث بالتاجر أو البطاقة أو الملاحظة"></label>
+            <label><span class="sr-only">نوع العملية</span><select id="historyType"><option value="">كل العمليات</option><option value="add">إضافات</option><option value="deduct">خصومات</option></select></label>
+          </div>
+          <div class="periods" aria-label="فلترة السجل حسب الفترة">
+            <button type="button" data-period="all" aria-pressed="true">الكل</button>
+            <button type="button" data-period="today" aria-pressed="false">اليوم</button>
+            <button type="button" data-period="week" aria-pressed="false">آخر ٧ أيام</button>
+            <button type="button" data-period="month" aria-pressed="false">الشهر الحالي</button>
+          </div>
+          <details class="date-range"><summary>تاريخ مخصص</summary><div><label>من تاريخ<input type="date" id="historyFrom"></label><label>إلى تاريخ<input type="date" id="historyTo"></label></div></details>
+          <div id="historyList" class="records"></div>
+          <div id="historyPages" class="pager" hidden></div>
+        </article>
+        <details class="card data-tools">
+          <summary>النسخ الاحتياطي وإدارة السجل</summary>
+          <p>سجل mox 1 محفوظ على الجهاز ده. تقدر تنقله بين الأجهزة بملف نسخة احتياطية.</p>
+          <div class="actions">
+            <button class="button secondary" type="button" id="exportBackup">تحميل نسخة</button>
+            <button class="button secondary" type="button" data-import-backup>استيراد نسخة</button>
+            <button class="button secondary" type="button" id="exportCsv">تصدير السجل المفلتر CSV</button>
+            <button class="button secondary" type="button" id="undoDelete" disabled>استرجاع آخر حذف</button>
+            <button class="button secondary" type="button" id="undoBatch" disabled>إزالة آخر دفعة حفظ</button>
+            <button class="button danger" type="button" id="clearHistory" disabled>مسح السجل</button>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <input id="backupFile" type="file" accept=".json,application/json" hidden>
+
+    <dialog id="manualDialog" aria-labelledby="manualTitle">
+      <form id="manualForm" class="dialog-card">
+        <div class="section-head"><h2 id="manualTitle"></h2><button class="text-button" type="button" id="closeManual">إغلاق</button></div>
+        <div class="manual-fields">
+          <label>المبلغ<input id="manualAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required></label>
+          <label id="manualCurrencyField">العملة<select id="manualCurrency"><option>EGP</option><option>SAR</option><option>USD</option><option>IQD</option><option>MVR</option><option>JPY</option></select></label>
+          <label id="manualTypeField">النوع<select id="manualType"><option value="add">إضافة رصيد</option><option value="deduct">خصم رصيد</option></select></label>
+          <label>التاريخ<input id="manualDate" type="date" required></label>
+          <label>التاجر أو الملاحظة<input id="manualNote" type="text" maxlength="160" placeholder="اختياري"></label>
+          <label id="manualCardField">البطاقة أو المرجع<input id="manualCard" type="text" maxlength="50" placeholder="اختياري"></label>
+        </div>
+        <p id="manualError" class="form-error" role="alert" hidden></p>
+        <button id="manualSubmit" class="button primary" type="submit">حفظ</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

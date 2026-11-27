@@ -432,17 +432,47 @@ import {
   // ============================================================
   // Navigation
   // ============================================================
+  let mox1FrameObserver;
+
+  function resizeMox1Frame() {
+    const frame = $('mox1Frame');
+    const workspace = frame.contentDocument?.getElementById('mox1Workspace');
+    if (!workspace || !$('view-mox1').classList.contains('active')) return;
+    const height = Math.ceil(workspace.getBoundingClientRect().height);
+    if (height) frame.style.height = `${height}px`;
+  }
+
+  function openMox1() {
+    const frame = $('mox1Frame');
+    if (!frame.hasAttribute('src')) {
+      frame.dataset.storageScope = DB_NAME;
+      frame.onload = () => {
+        mox1FrameObserver?.disconnect();
+        const workspace = frame.contentDocument?.getElementById('mox1Workspace');
+        if (!workspace) return;
+        resizeMox1Frame();
+        mox1FrameObserver = new ResizeObserver(resizeMox1Frame);
+        mox1FrameObserver.observe(workspace);
+      };
+      frame.src = './mox1/index.html';
+    }
+    resizeMox1Frame();
+  }
+
   function goView(name) {
     if(!$(`view-${name}`)) name='today';
     $$('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${name}`));
     $$('.nav-item,.mobile-nav button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));
     state.settings.lastView=name; saveState('view');
-    $('viewTitle').textContent={today:'اليوم',add:'إضافة عملية',history:'سجل العمليات',reports:'التقارير',settings:'الإعدادات'}[name]||APP_NAME;
+    $('viewTitle').textContent={today:'اليوم',add:'إضافة عملية',history:'سجل العمليات',reports:'التقارير',settings:'الإعدادات',mox1:'mox 1'}[name]||APP_NAME;
     if(name==='today')   renderToday();
     if(name==='add')     renderAdd();
     if(name==='history') renderHistory();
     if(name==='reports') renderReports();
     if(name==='settings') renderSettings();
+    if(name==='mox1') openMox1();
+    if (name === 'mox1' && location.hash !== '#mox1') window.history.replaceState(null, '', '#mox1');
+    if (name !== 'mox1' && location.hash === '#mox1') window.history.replaceState(null, '', location.pathname + location.search);
     renderMobileToday();
     renderMobileHistory();
     updateMobileHeader();
@@ -4132,6 +4162,8 @@ import {
       if (databaseName !== DB_NAME) {
         $('manualForm').reset();
         $('mobManualForm').reset();
+        mox1FrameObserver?.disconnect();
+        $('mox1Frame').removeAttribute('src');
       }
       DB_NAME = databaseName;
 
@@ -4309,7 +4341,7 @@ import {
       renderSyncStatus();
       renderReportRangeButtons();
       reportRangeQuick('month');
-      goView(state.settings.lastView || 'today');
+      goView(location.hash === '#mox1' ? 'mox1' : state.settings.lastView || 'today');
 
       // Date pill.
       const todayPill = $('todayPill');

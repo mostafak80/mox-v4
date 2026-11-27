@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=20">
+  <link rel="stylesheet" href="./style.css?v=21">
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -31,6 +31,7 @@
         <button class="nav-item" data-view="add"><span class="nav-icon">＋</span><span>إضافة</span></button>
         <button class="nav-item" data-view="history"><span class="nav-icon">▤</span><span>السجل</span></button>
         <button class="nav-item" data-view="reports"><span class="nav-icon">⌁</span><span>التقارير</span></button>
+        <button class="nav-item" data-view="mox1" type="button"><span class="nav-icon" aria-hidden="true">⇄</span><span>mox 1</span></button>
         <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><span>الإعدادات</span></button>
       </nav>
     </aside>
@@ -726,6 +727,9 @@
         <div id="settings-account" class="settings-pane"></div>
 
       </section>
+      <section id="view-mox1" class="view" aria-label="mox 1">
+        <iframe id="mox1Frame" title="mox 1 — تحويل الرسائل وسجل الرصيد" allow="clipboard-read; clipboard-write"></iframe>
+      </section>
     </main>
   </div>
 
@@ -757,6 +761,11 @@
       <b>التقارير</b>
     </button>
     
+    <button class="mob-nav-btn" data-view="mox1" type="button">
+      <span class="mob-nav-icon" aria-hidden="true">⇄</span>
+      <b>mox 1</b>
+    </button>
+
     <button id="mobileNavMoreBtn" class="mob-nav-btn" type="button">
       <span class="mob-nav-icon">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
@@ -1180,6 +1189,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
   <datalist id="manualServicesList"></datalist>
-  <script type="module" src="./app.js?v=20"></script>
+  <script type="module" src="./app.js?v=21"></script>
 </body>
 </html>

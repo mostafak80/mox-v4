@@ -1,4 +1,4 @@
-const CACHE='mox-v4-v20';
+const CACHE='mox-v4-v21';
 const APP_ASSETS=[
   './',
   './index.html',
@@ -10,7 +10,12 @@ const APP_ASSETS=[
   './firebase.js',
   './firebase-config.js',
   './manifest.webmanifest',
-  './assets/logo.png'
+  './assets/logo.png',
+  './mox1/index.html',
+  './mox1/style.css',
+  './mox1/app.js',
+  './mox1/engine.js',
+  './mox1/storage.js'
 ];
 
 self.addEventListener('install',event=>{
