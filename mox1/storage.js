@@ -2,6 +2,8 @@ import { DEFAULT_SETTINGS, FALLBACK_RATES, number } from './engine.js';
 
 const scope = window.frameElement?.dataset.storageScope || 'mox-v4-db';
 const key = `mox1-workspace-v1:${scope}`;
+const storeName = 'workspaces';
+let databasePromise;
 export const newId = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const empty = () => ({
@@ -45,12 +47,23 @@ function cleanDraft(draft) {
 }
 
 function cleanStack(stack) {
-  return objects(stack).map(batch => ({ ...batch, items: validHistory(batch.items) }))
+  return objects(stack).map(batch => ({ ...batch, id: String(batch.id || newId()), items: validHistory(batch.items) }))
     .filter(batch => batch.items.length).slice(-20);
 }
 
-export function loadWorkspace() {
-  const stored = JSON.parse(localStorage.getItem(key) || 'null');
+function openDatabase() {
+  if (!databasePromise) {
+    databasePromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open('mox1-workspace', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  return databasePromise;
+}
+
+function cleanWorkspace(stored) {
   if (!stored) return empty();
   return {
     history: validHistory(stored.history),
@@ -61,8 +74,39 @@ export function loadWorkspace() {
   };
 }
 
-export function writeWorkspace(state) {
-  localStorage.setItem(key, JSON.stringify(state));
+export async function loadWorkspace() {
+  const database = await openDatabase();
+  const saved = await new Promise((resolve, reject) => {
+    const read = database.transaction(storeName).objectStore(storeName).get(key);
+    read.onsuccess = () => resolve(read.result);
+    read.onerror = () => reject(read.error);
+  });
+  if (saved !== undefined) return cleanWorkspace(saved);
+
+  const legacy = JSON.parse(localStorage.getItem(key) || 'null');
+  if (!legacy) return empty();
+  return updateWorkspace(current => current || cleanWorkspace(legacy));
+}
+
+export async function updateWorkspace(update) {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(storeName, 'readwrite');
+    const store = transaction.objectStore(storeName);
+    const read = store.get(key);
+    let next, updateError;
+    read.onsuccess = () => {
+      try {
+        next = update(read.result);
+        store.put(next, key);
+      } catch (error) {
+        updateError = error;
+        transaction.abort();
+      }
+    };
+    transaction.oncomplete = () => resolve(next);
+    transaction.onabort = () => reject(updateError || transaction.error || new Error('Workspace save aborted'));
+  });
 }
 
 export function createBackup(state) {
@@ -82,9 +126,13 @@ export function createBackup(state) {
   };
 }
 
-export function mergeBackup(state, backup) {
+export function readBackup(backup) {
   const data = backup?.data || backup?.localStorageSnapshot || backup;
   if (!Array.isArray(data?.history) && !Array.isArray(data?.lastResults)) throw new Error('Unrecognized MOX 1 backup');
+  return { ...data, draftText: data.draftText ?? backup?.currentForm?.bankMessages };
+}
+
+export function mergeBackup(state, data) {
   const existing = new Set(state.history.map(record => record.id));
   const added = validHistory(data.history).filter(record => {
     if (existing.has(record.id)) return false;
@@ -98,7 +146,7 @@ export function mergeBackup(state, backup) {
     ...state.deletedStack
   ]);
   const importingDraft = cleanDraft({
-    text: data.draftText ?? backup?.currentForm?.bankMessages,
+    text: data.draftText,
     entries: data.lastResults,
     skipped: data.skipped
   });

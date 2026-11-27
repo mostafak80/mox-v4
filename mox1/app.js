@@ -1,7 +1,8 @@
 import {
   FALLBACK_RATES, calculate, dateLabel, dayISO, identity, money, number, parseMessages, round, searchText, summarize
 } from './engine.js';
-import { createBackup, loadWorkspace, mergeBackup, newId, validatedRates, writeWorkspace } from './storage.js';
+import { createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js';
+import { parseProviderRates, PUBLIC_RATES_URL, requestRates, validateMarketRates } from './market-rates.js';
 
 const $ = id => document.getElementById(id);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -31,6 +32,8 @@ let selected = new Set();
 let draftTimer;
 let manualMode;
 let resultCache;
+let writeQueue = Promise.resolve();
+let savingSelection = false;
 const pages = { result: 1, history: 1 };
 let filteredHistory = [];
 
@@ -45,16 +48,19 @@ function scrollTo(element = $('mox1Workspace')) {
   element.scrollIntoView({ block: 'start' });
 }
 
-function commit(next) {
-  try {
-    writeWorkspace(next);
-    state = next;
-    return true;
-  } catch (error) {
-    console.error('[mox 1] Local save failed', error);
-    notify('تعذّر الحفظ على الجهاز. اتأكد إن مساحة المتصفح متاحة وحاول تاني.', 'error');
-    return false;
-  }
+function commit(update) {
+  const write = writeQueue.then(async () => {
+    try {
+      state = await updateWorkspace(current => update(current || state));
+      return true;
+    } catch (error) {
+      console.error('[mox 1] Local save failed', error);
+      notify('تعذّر الحفظ على الجهاز. اتأكد إن مساحة المتصفح متاحة وحاول تاني.', 'error');
+      return false;
+    }
+  });
+  writeQueue = write;
+  return write;
 }
 
 function metric(id, amount, currency = 'SAR') {
@@ -69,11 +75,26 @@ function renderBalance() {
   metric('historyDeducted', total.deducted);
 }
 
+function renderMarketRates() {
+  const exchange = state.exchange;
+  const rates = exchange?.rates || FALLBACK_RATES;
+  $('rateSummary').textContent = exchange?.asOf
+    ? `آخر نشر ${dateLabel(new Date(exchange.asOf))}`
+    : exchange?.source === 'imported' ? 'أسعار مستوردة' : 'أسعار السوق التقديرية';
+  $('marketUsdEgp').textContent = money(rates.EGP);
+  $('marketSarEgp').textContent = money(rates.EGP / rates.SAR);
+  rateStatus(exchange?.next > Date.now() ? `التحديث المتوقع ${dateLabel(new Date(exchange.next))}.`
+    : exchange?.asOf ? 'الأسعار لآخر نشر متاح من المزوّد.' : 'اضغط تحديث لجلب آخر أسعار منشورة.');
+}
+
+function rateStatus(message, tone = 'ok') {
+  const status = $('rateStatus');
+  status.textContent = message;
+  status.dataset.tone = tone;
+}
+
 function renderRates() {
-  const rates = state.exchange;
-  $('rateSummary').textContent = rates?.asOf
-    ? `آخر تحديث ${dateLabel(new Date(rates.asOf))}`
-    : rates?.source === 'imported' ? 'أسعار مستوردة' : 'أسعار السوق التقديرية';
+  renderMarketRates();
   $('rateSarEgp').value = state.settings.sarToEgp;
   $('rateEgpUsd').value = state.settings.egpPerUsd;
 }
@@ -98,16 +119,16 @@ function updateDraftMeta() {
   $('draftMeta').textContent = count ? `${count.toLocaleString('ar-EG')} حرف · مسودة على الجهاز` : 'المسودة بتتحفظ على الجهاز ده';
 }
 
-function persistDraft() {
+async function persistDraft() {
   clearTimeout(draftTimer);
   const text = $('messages').value;
-  if (text !== state.draft.text) commit({ ...state, draft: { ...state.draft, text } });
+  if (text !== state.draft.text) await commit(current => ({ ...current, draft: { ...current.draft, text } }));
 }
 
-function setDraftText(text) {
+async function setDraftText(text) {
   $('messages').value = text.slice(0, 300_000);
   updateDraftMeta();
-  persistDraft();
+  await persistDraft();
 }
 
 async function pasteMessages() {
@@ -116,7 +137,7 @@ async function pasteMessages() {
     const pasted = (await navigator.clipboard.readText()).trim();
     if (!pasted) return notify('الحافظة فاضية. انسخ الرسائل الأول.', 'error');
     const containsText = input.value.trim();
-    setDraftText(containsText ? `${containsText}\n\n${pasted}` : pasted);
+    await setDraftText(containsText ? `${containsText}\n\n${pasted}` : pasted);
     input.focus();
     notify('تم لصق الرسائل.');
   } catch {
@@ -125,7 +146,7 @@ async function pasteMessages() {
   }
 }
 
-function convertMessages(event) {
+async function convertMessages(event) {
   event.preventDefault();
   const text = $('messages').value;
   if (!text.trim()) {
@@ -135,7 +156,7 @@ function convertMessages(event) {
   const { entries, skipped } = parseMessages(text);
   if (!entries.length) return notify('ملقتش عملية قابلة للتحويل. راجع الرسائل أو جرّب المثال.', 'error');
   clearTimeout(draftTimer);
-  if (!commit({ ...state, draft: { text, entries, skipped } })) return;
+  if (!await commit(current => ({ ...current, draft: { text, entries, skipped } }))) return;
   $('resultSearch').value = '';
   pages.result = 1;
   selectNew();
@@ -143,11 +164,7 @@ function convertMessages(event) {
   openTab('results');
 }
 
-function results() {
-  const { history, settings, exchange, draft: { entries } } = state;
-  if (resultCache?.history === history && resultCache.settings === settings
-    && resultCache.exchange === exchange && resultCache.entries === entries) return resultCache.rows;
-  const rates = { ...FALLBACK_RATES, ...state.exchange?.rates };
+function recordedOccurrences(history) {
   const saved = new Map();
   for (const entry of history) {
     if (entry.source !== 'save_button') continue;
@@ -155,12 +172,22 @@ function results() {
     if (!saved.has(key)) saved.set(key, new Set());
     saved.get(key).add(entry.duplicateCount || 1);
   }
-  const rows = entries.map((entry, index) => {
-    const row = calculate(entry, settings, rates);
-    const ordinal = entry.duplicateCount || 1;
-    const recorded = saved.get(identity(entry));
-    return { ...row, index, saved: Boolean(recorded && (ordinal === 1 || recorded.has(ordinal))) };
-  });
+  return saved;
+}
+
+function isRecorded(saved, entry) {
+  const ordinal = entry.duplicateCount || 1;
+  const recorded = saved.get(identity(entry));
+  return Boolean(recorded && (ordinal === 1 || recorded.has(ordinal)));
+}
+
+function results() {
+  const { history, settings, exchange, draft: { entries } } = state;
+  if (resultCache?.history === history && resultCache.settings === settings
+    && resultCache.exchange === exchange && resultCache.entries === entries) return resultCache.rows;
+  const rates = { ...FALLBACK_RATES, ...exchange?.rates };
+  const saved = recordedOccurrences(history);
+  const rows = entries.map((entry, index) => ({ ...calculate(entry, settings, rates), index, saved: isRecorded(saved, entry) }));
   resultCache = { history, settings, exchange, entries, rows };
   return rows;
 }
@@ -183,7 +210,7 @@ function updateSelection(rows = results()) {
   metric('selectedEgp', round(egp), 'EGP');
   metric('selectedMarket', pending.length && pending.every(row => row.live_egp === null) ? null : round(market), 'EGP');
   $('selectionMeta').textContent = `${pending.length} مختارة من ${rows.length} عملية`;
-  $('saveSelection').disabled = !pending.length;
+  $('saveSelection').disabled = savingSelection || !pending.length;
   $('copySar').disabled = !pending.length;
   $('clearSelection').disabled = !pending.length;
 }
@@ -262,7 +289,8 @@ function renderResults() {
   updateSelection(rows);
 }
 
-function saveSelection() {
+async function saveSelection() {
+  if (savingSelection) return;
   const rows = results().filter(row => selected.has(row.index) && canSave(row));
   if (!rows.length) return;
   const savedAt = new Date().toISOString();
@@ -279,12 +307,22 @@ function saveSelection() {
     remainingBalanceSAR: row.remaining_balance_sar, duplicateCount: row.duplicateCount || 1,
     isDuplicate: Boolean(row.isDuplicate), manualId: row.manualId
   }));
-  if (!commit({ ...state, history: [...state.history, ...history] })) return;
+  savingSelection = true;
+  $('saveSelection').disabled = true;
+  let inserted = 0;
+  const saved = await commit(current => {
+    const recorded = recordedOccurrences(current.history);
+    const fresh = history.filter(entry => !isRecorded(recorded, entry));
+    inserted = fresh.length;
+    return { ...current, history: [...current.history, ...fresh] };
+  });
+  savingSelection = false;
+  if (!saved) return updateSelection();
   selected.clear();
   pages.history = 1;
   resetHistoryFilters();
   renderBalance();
-  notify(`تم حفظ ${history.length} عملية في سجل الرصيد.`);
+  notify(inserted ? `تم حفظ ${inserted} عملية في سجل الرصيد.` : 'العمليات المختارة محفوظة بالفعل.');
   openTab('history');
 }
 
@@ -347,23 +385,33 @@ function resetHistoryFilters() {
   setPeriod('all');
 }
 
-function deleteEntries(items, reason) {
+async function deleteEntries(items, reason) {
   if (!items.length) return;
   const ids = new Set(items.map(item => item.id));
-  const history = state.history.filter(item => !ids.has(item.id));
-  const deletedStack = [...state.deletedStack, { id: newId(), reason, items, deletedAt: new Date().toISOString() }].slice(-20);
-  if (!commit({ ...state, history, deletedStack })) return;
+  let removed = [];
+  if (!await commit(current => {
+    removed = current.history.filter(item => ids.has(item.id));
+    if (!removed.length) return current;
+    const history = current.history.filter(item => !ids.has(item.id));
+    const deletedStack = [...current.deletedStack, { id: newId(), reason, items: removed, deletedAt: new Date().toISOString() }].slice(-20);
+    return { ...current, history, deletedStack };
+  })) return;
   renderBalance();
   renderHistory();
-  notify(`تم حذف ${items.length} عملية. تقدر تسترجعها من إدارة السجل.`);
+  if (removed.length) notify(`تم حذف ${removed.length} عملية. تقدر تسترجعها من إدارة السجل.`);
 }
 
-function undoDelete() {
-  const batch = state.deletedStack.at(-1);
-  if (!batch) return;
-  const ids = new Set(state.history.map(item => item.id));
-  const restored = batch.items.filter(item => !ids.has(item.id));
-  if (!commit({ ...state, history: [...state.history, ...restored], deletedStack: state.deletedStack.slice(0, -1) })) return;
+async function undoDelete() {
+  const id = state.deletedStack.at(-1)?.id;
+  if (!id) return;
+  let restored = [];
+  if (!await commit(current => {
+    const batch = current.deletedStack.find(item => item.id === id);
+    if (!batch) return current;
+    const ids = new Set(current.history.map(item => item.id));
+    restored = batch.items.filter(item => !ids.has(item.id));
+    return { ...current, history: [...current.history, ...restored], deletedStack: current.deletedStack.filter(item => item.id !== id) };
+  })) return;
   renderBalance();
   renderHistory();
   notify(`تم استرجاع ${restored.length} عملية.`);
@@ -385,10 +433,21 @@ function openManual(mode) {
   $('manualAmount').focus({ preventScroll: true });
 }
 
-function submitManual(event) {
+async function submitManual(event) {
   event.preventDefault();
+  const button = $('manualSubmit');
+  if (button.disabled) return;
   const amount = $('manualAmount').valueAsNumber;
   if (!Number.isFinite(amount) || amount <= 0) return;
+  button.disabled = true;
+  try {
+    await saveManual(amount);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function saveManual(amount) {
   const day = $('manualDate').value;
   const note = $('manualNote').value.trim();
   const id = newId();
@@ -397,7 +456,7 @@ function submitManual(event) {
       id, batchId: id, source: 'manual', type: $('manualType').value, savedAt: new Date().toISOString(),
       savedDay: day, operationDate: day, merchant: note || 'إدخال يدوي', note, currency: 'SAR', amount, fixedSAR: amount
     };
-    if (!commit({ ...state, history: [...state.history, row] })) return showManualError();
+    if (!await commit(current => ({ ...current, history: [...current.history, row] }))) return showManualError();
     renderBalance();
     resetHistoryFilters();
     notify('تم حفظ حركة الرصيد.');
@@ -409,11 +468,11 @@ function submitManual(event) {
     manualId: id, date: day, merchant: note || 'عملية تحويل يدوية', card: $('manualCard').value.trim(),
     currency: $('manualCurrency').value, amount, due_sar: null
   };
-  const entries = [...state.draft.entries, entry];
-  if (!commit({ ...state, draft: { ...state.draft, entries } })) return showManualError();
-  selected.add(entries.length - 1);
+  if (!await commit(current => ({ ...current, draft: { ...current.draft, entries: [...current.draft.entries, entry] } }))) return showManualError();
+  const count = state.draft.entries.length;
+  selected.add(count - 1);
   $('resultSearch').value = '';
-  pages.result = Math.ceil(entries.length / PAGE_SIZE);
+  pages.result = Math.ceil(count / PAGE_SIZE);
   notify('تمت إضافة العملية للنتائج.');
   $('manualDialog').close();
   openTab('results');
@@ -436,17 +495,21 @@ function download(filename, value, type) {
 async function importBackup(file) {
   if (!file) return;
   try {
-    const backup = JSON.parse(await file.text());
-    persistDraft();
-    const merged = mergeBackup(state, backup);
-    if (!commit(merged.state)) return;
+    const backup = readBackup(JSON.parse(await file.text()));
+    await persistDraft();
+    let added;
+    if (!await commit(current => {
+      const merged = mergeBackup(current, backup);
+      added = merged.added;
+      return merged.state;
+    })) return;
     $('messages').value = state.draft.text;
     updateDraftMeta();
     renderRates();
     renderBalance();
     selectNew();
     resetHistoryFilters();
-    notify(`تم استيراد النسخة. اتضافت ${merged.added} عملية للسجل.`);
+    notify(`تم استيراد النسخة. اتضافت ${added} عملية للسجل.`);
     openTab('history');
   } catch {
     notify('تعذّر فتح الملف. اختار نسخة JSON صادرة من mox 1 أو moxx3.', 'error');
@@ -483,26 +546,32 @@ function exportResultsCsv() {
 }
 
 async function refreshRates() {
-  if (state.exchange?.next > Date.now()) return notify('آخر أسعار السوق متاحة بالفعل. التحديث التالي بعد نشر الأسعار الجديدة.');
   const button = $('refreshRates');
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  if (button.disabled) return;
   button.disabled = true;
   button.textContent = 'جارٍ التحديث…';
+  rateStatus('جارٍ التحقق من آخر أسعار منشورة…');
   try {
-    const response = await fetch('https://open.er-api.com/v6/latest/USD', { signal: controller.signal });
-    if (!response.ok) throw new Error('Rates unavailable');
-    const data = await response.json();
-    const rates = validatedRates(data.rates);
-    if (data.result !== 'success' || !rates) throw new Error('Invalid rates');
-    if (!commit({ ...state, exchange: { rates, asOf: data.time_last_update_unix * 1000, next: data.time_next_update_unix * 1000 } })) return;
-    renderRates();
+    let exchange;
+    try {
+      exchange = validateMarketRates(await requestRates(new URL('../api/market-rates', location.href), 8500));
+    } catch {
+      exchange = parseProviderRates(await requestRates(PUBLIC_RATES_URL, 4500));
+    }
+    let previous;
+    if (!await commit(current => {
+      previous = current.exchange;
+      return previous?.asOf > exchange.asOf ? current : { ...current, exchange };
+    })) return rateStatus('وصلت الأسعار، لكن تعذّر حفظها على الجهاز.', 'error');
+    renderMarketRates();
     if (activeTab === 'results') renderResults();
-    notify('تم تحديث أسعار السوق.');
+    if (previous?.asOf > exchange.asOf) rateStatus('الأسعار المحفوظة أحدث من الأسعار المتاحة حاليًا.');
+    else if (previous?.asOf === exchange.asOf) rateStatus('اتأكدنا إن دي آخر أسعار نشرها المزوّد.');
+    else rateStatus('تم تحديث أسعار السوق.');
   } catch {
-    notify('تعذّر تحديث أسعار السوق. التحويل متاح بالأسعار المعروضة حاليًا.', 'error');
+    rateStatus(state.exchange ? 'تعذّر الاتصال بالمزوّد. التحويل بيستخدم آخر أسعار محفوظة.'
+      : 'تعذّر الاتصال بالمزوّد. التحويل بيستخدم الأسعار التقديرية الموضّحة.', 'error');
   } finally {
-    clearTimeout(timeout);
     button.disabled = false;
     button.textContent = 'تحديث أسعار السوق';
   }
@@ -528,6 +597,7 @@ function bindEvents() {
     clearTimeout(draftTimer);
     draftTimer = setTimeout(persistDraft, 250);
   };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) persistDraft(); });
   window.addEventListener('pagehide', persistDraft);
   $('pasteMessages').onclick = pasteMessages;
   $('clearDraft').onclick = () => { setDraftText(''); $('messages').focus(); };
@@ -537,10 +607,10 @@ function bindEvents() {
     $('messages').focus();
   };
   $('convertForm').onsubmit = convertMessages;
-  $('rateForm').onsubmit = event => {
+  $('rateForm').onsubmit = async event => {
     event.preventDefault();
     const settings = { sarToEgp: $('rateSarEgp').valueAsNumber, egpPerUsd: $('rateEgpUsd').valueAsNumber };
-    if (!commit({ ...state, settings })) return;
+    if (!await commit(current => ({ ...current, settings }))) return;
     if (activeTab === 'results') renderResults();
     notify('تم حفظ الأسعار الثابتة.');
   };
@@ -601,21 +671,21 @@ function bindEvents() {
   $('manualForm').onsubmit = submitManual;
   for (const button of $$('[data-import-backup]')) button.onclick = () => $('backupFile').click();
   $('backupFile').onchange = event => importBackup(event.target.files[0]);
-  $('exportBackup').onclick = () => {
-    persistDraft();
+  $('exportBackup').onclick = async () => {
+    await persistDraft();
     download(`mox1-backup-${dayISO()}.json`, JSON.stringify(createBackup(state), null, 2), 'application/json');
   };
   $('exportCsv').onclick = exportHistoryCsv;
 }
 
-try {
+async function start() {
   document.body.classList.toggle('embedded', Boolean(window.frameElement));
   const hostWindow = window.frameElement ? parent : window;
   const measure = () => document.documentElement.style.setProperty('--visible-height', `${Math.max(210, hostWindow.innerHeight - 90)}px`);
   measure();
   hostWindow.addEventListener('resize', measure);
   window.addEventListener('pagehide', () => hostWindow.removeEventListener('resize', measure), { once: true });
-  state = loadWorkspace();
+  state = await loadWorkspace();
   $('messages').value = state.draft.text;
   updateDraftMeta();
   renderBalance();
@@ -624,7 +694,9 @@ try {
   $('resultCount').textContent = state.draft.entries.length;
   $('resultCount').hidden = !state.draft.entries.length;
   bindEvents();
-} catch (error) {
+}
+
+start().catch(error => {
   console.error('[mox 1] Startup failed', error);
   notify('تعذّر فتح سجل mox 1 على المتصفح ده. اتأكد إن حفظ بيانات الموقع متاح.', 'error');
-}
+}).finally(() => { $('mox1Workspace').inert = false; });

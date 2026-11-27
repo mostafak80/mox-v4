@@ -1,4 +1,4 @@
-const CACHE='mox-v4-v21';
+const CACHE='mox-v4-v22';
 const APP_ASSETS=[
   './',
   './index.html',
@@ -15,7 +15,8 @@ const APP_ASSETS=[
   './mox1/style.css',
   './mox1/app.js',
   './mox1/engine.js',
-  './mox1/storage.js'
+  './mox1/storage.js',
+  './mox1/market-rates.js'
 ];
 
 self.addEventListener('install',event=>{
@@ -35,6 +36,7 @@ self.addEventListener('fetch',event=>{
   const request=event.request;
   if(request.method!=='GET') return;
   const url=new URL(request.url);
+  if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) return;
 
   // Pass-through for Firebase, Google APIs, and auth requests (live traffic).
   if (url.origin.includes('firebaseio.com') ||

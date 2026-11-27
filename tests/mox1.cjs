@@ -43,8 +43,55 @@ Date: 20/05/26 22:25`
   assert.equal(fixed.fixed_egp, 566.16);
 }
 
+async function verifyRatesHandler() {
+  const { default: handler } = await import('../api/market-rates.js');
+  const originalFetch = global.fetch;
+  const originalKey = process.env.EXCHANGE_RATE_API_KEY;
+  const now = Math.floor(Date.now() / 1000);
+  const rates = { USD: 1, EGP: 60, SAR: 3.75, IQD: 1310, MVR: 15.4, JPY: 149.5 };
+  const calls = [];
+  const payload = { result: 'success', base_code: 'USD', time_last_update_unix: now - 600, time_next_update_unix: now + 1800 };
+  const respond = async (method = 'GET', url = '/api/market-rates') => {
+    const result = { headers: {} };
+    await handler({ method, url }, {
+      setHeader: (name, value) => { result.headers[name] = value; },
+      status: status => { result.status = status; return { json: body => { result.body = body; } }; }
+    });
+    return result;
+  };
+  try {
+    process.env.EXCHANGE_RATE_API_KEY = 'test-only-key';
+    global.fetch = async url => {
+      calls.push(new URL(url).hostname);
+      return Response.json({ ...payload, conversion_rates: rates });
+    };
+    const account = await respond();
+    assert.equal(account.status, 200);
+    assert.deepEqual(calls, ['v6.exchangerate-api.com']);
+    assert.deepEqual(account.body.rates, rates);
+    assert.match(account.headers['Vercel-CDN-Cache-Control'], /s-maxage=/);
+    assert.equal(JSON.stringify(account).includes('test-only-key'), false);
+    calls.length = 0;
+    global.fetch = async url => {
+      const hostname = new URL(url).hostname;
+      calls.push(hostname);
+      return hostname === 'v6.exchangerate-api.com' ? Response.json({ result: 'error' }) : Response.json({ ...payload, rates });
+    };
+    assert.equal((await respond()).status, 200);
+    assert.deepEqual(calls, ['v6.exchangerate-api.com', 'open.er-api.com']);
+    assert.equal((await respond('GET', '/api/market-rates?bypass=1')).status, 400);
+    global.fetch = async () => Response.json({ result: 'error' });
+    assert.equal((await respond()).status, 503);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.EXCHANGE_RATE_API_KEY;
+    else process.env.EXCHANGE_RATE_API_KEY = originalKey;
+  }
+}
+
 async function run() {
   await verifyEngine();
+  await verifyRatesHandler();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -55,6 +102,9 @@ async function run() {
     const frame = page.frameLocator('#mox1Frame');
     const element = id => frame.locator('#' + id);
     await page.locator('#moxLocalModeBtn').click();
+    await page.evaluate(() => localStorage.setItem('mox1-workspace-v1:mox-v4-db', JSON.stringify({
+      history: [], settings: { sarToEgp: 14.75, egpPerUsd: 53 }
+    })));
     assert.equal(await page.locator('#mox1Frame').getAttribute('src'), null);
     await page.locator('.mobile-nav [data-view="mox1"]').click();
     await element('messages').waitFor();
@@ -96,6 +146,7 @@ async function run() {
     await element('manualAmount').fill('100');
     await element('manualNote').fill('رصيد يدوي');
     await element('manualSubmit').click();
+    await element('historyBalance').filter({ hasText: '84.85' }).waitFor();
     assert.match(await element('historyBalance').textContent(), /^84.85/);
     await element('historyType').selectOption('add');
     assert.match(await element('historyMeta').textContent(), /1 من 2/);
@@ -127,14 +178,32 @@ async function run() {
 
     await element('ratePanel').locator('summary').click();
     assert.equal(await element('rateSarEgp').inputValue(), '15.5');
+    await element('rateSarEgp').fill('17');
     const next = Math.floor(Date.now() / 1000) + 3600;
+    const mockRates = { USD: 1, EGP: 60, SAR: 3.75, IQD: 1310, MVR: 15.4, JPY: 149.5 };
+    let apiCalls = 0;
+    await page.route('**/api/market-rates', route => {
+      apiCalls++;
+      return route.fulfill({ json: { rates: mockRates, asOf: (next - 7200) * 1000, next: next * 1000 } });
+    });
+    await element('refreshRates').click();
+    await frame.getByText('تم تحديث أسعار السوق.', { exact: true }).waitFor();
+    assert.match(await element('rateSummary').textContent(), /آخر نشر/);
+    assert.equal(await element('marketUsdEgp').textContent(), '60.00');
+    assert.equal(await element('marketSarEgp').textContent(), '16.00');
+    assert.equal(await element('rateSarEgp').inputValue(), '17');
+    await element('refreshRates').click();
+    await frame.getByText('اتأكدنا إن دي آخر أسعار نشرها المزوّد.', { exact: true }).waitFor();
+    assert.equal(apiCalls, 2);
+    await page.unroute('**/api/market-rates');
     await page.route('https://open.er-api.com/v6/latest/USD', route => route.fulfill({
       contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
-      json: { result: 'success', rates: { USD: 1, EGP: 60, SAR: 3.75 }, time_last_update_unix: next - 7200, time_next_update_unix: next }
+      json: { result: 'success', base_code: 'USD', rates: { ...mockRates, EGP: 63 },
+        time_last_update_unix: next - 7000, time_next_update_unix: next }
     }));
     await element('refreshRates').click();
     await frame.getByText('تم تحديث أسعار السوق.', { exact: true }).waitFor();
-    assert.match(await element('rateSummary').textContent(), /آخر تحديث/);
+    assert.equal(await element('marketUsdEgp').textContent(), '63.00');
 
     await page.locator('.mobile-nav [data-view="today"]').click();
     assert.equal(await page.locator('#view-today').isVisible(), true);
@@ -145,6 +214,22 @@ async function run() {
     assert.match(await element('heroBalance').textContent(), /^134.85/);
     assert.match(await element('messages').inputValue(), /متجر تجريبي/);
 
+    await page.frames().find(item => item.url().endsWith('/mox1/index.html')).evaluate(() => {
+      Storage.prototype.setItem = () => { throw new DOMException('Quota exhausted', 'QuotaExceededError'); };
+    });
+    const history = Array.from({ length: 2321 }, (_, index) => ({
+      ...backup.data.history[0], id: `large-${index}`, fixedSAR: 1, amount: 1, note: 'x'.repeat(1300)
+    }));
+    await element('backupFile').setInputFiles({
+      name: 'large-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ history }))
+    });
+    await frame.getByText('تم استيراد النسخة. اتضافت 2321 عملية للسجل.', { exact: true }).waitFor();
+    assert.match(await element('historyMeta').textContent(), /2324 من 2324/);
+    await page.reload();
+    await page.locator('#moxLocalModeBtn').click();
+    await element('tab-history').click();
+    assert.match(await element('historyMeta').textContent(), /2324 من 2324/);
+
     // A signed-in profile never inherits the guest's bank history or draft.
     await page.goto(url + '/?signed-in#mox1');
     await page.getByText('Test user', { exact: true }).first().waitFor({ state: 'attached' });
@@ -153,7 +238,7 @@ async function run() {
     assert.match(await element('heroBalance').textContent(), /^0.00/);
     assert.equal(await element('messages').inputValue(), '');
     assert.deepEqual(errors, []);
-    console.log('mox 1: parser, mobile and desktop, selection, ledger, backup import, rate refresh and profile isolation passed.');
+    console.log('mox 1: parser, selection, IndexedDB migration and large backup, profile isolation and both rate sources passed.');
   } finally {
     await browser.close();
   }

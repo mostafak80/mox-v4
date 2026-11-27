@@ -12,7 +12,7 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <main id="mox1Workspace" class="workspace">
+  <main id="mox1Workspace" class="workspace" inert>
     <header class="hero">
       <div class="hero-copy">
         <span class="brand" dir="ltr">mox <b>1</b></span>
@@ -36,15 +36,20 @@
 
     <details id="ratePanel" class="card rates">
       <summary><span>أسعار التحويل</span><small id="rateSummary"></small></summary>
+      <div class="market-quotes" aria-label="أسعار السوق بالجنيه المصري">
+        <div><span>دولار واحد</span><strong><bdi id="marketUsdEgp">—</bdi> ج.م</strong></div>
+        <div><span>ريال سعودي واحد</span><strong><bdi id="marketSarEgp">—</bdi> ج.م</strong></div>
+      </div>
+      <p id="rateStatus" class="rate-status" role="status"></p>
+      <div class="rate-footer">
+        <button class="button secondary" id="refreshRates" type="button">تحديث أسعار السوق</button>
+        <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">أسعار السوق من ExchangeRate‑API</a>
+      </div>
       <form id="rateForm" class="rates-form">
         <label>الجنيه لكل ريال (ثابت)<input id="rateSarEgp" type="number" min="0.0001" step="any" required inputmode="decimal"></label>
         <label>الجنيه لكل دولار (ثابت)<input id="rateEgpUsd" type="number" min="0.0001" step="any" required inputmode="decimal"></label>
         <button class="button primary" type="submit">حفظ الأسعار الثابتة</button>
       </form>
-      <div class="rate-footer">
-        <button class="button secondary" id="refreshRates" type="button">تحديث أسعار السوق</button>
-        <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">أسعار السوق من ExchangeRate‑API</a>
-      </div>
     </details>
 
     <section id="pane-convert" role="tabpanel" aria-labelledby="tab-convert">
