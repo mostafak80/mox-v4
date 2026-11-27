@@ -71,6 +71,8 @@ import {
   const HISTORY_PAGE_SIZE = 100;
   let quickCart    = [];
   let quickCartSaving = false;
+  let manualSaving = false;
+  let manualWriteFinished = null;
   let _isOnline    = navigator.onLine;
 
   // ============================================================
@@ -105,6 +107,11 @@ import {
   function dateLabel(s){ const d=parseISO(s);return d?`${d.getDate()}/${d.getMonth()+1}`:''; }
   function fullDateLabel(s){ const d=parseISO(s);return d?d.toLocaleDateString('ar-EG',{day:'numeric',month:'short',year:'numeric'}):''; }
   function englishDigits(v){ return String(v??'').replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/٫/g,'.').replace(/٬/g,','); }
+  const normalizePresetText = value => normalize(englishDigits(value).replace(/[\u0640\u064b-\u065f\u0670]/g, ''));
+  function presetMatchesQuery(preset, query) {
+    const text = normalizePresetText(`${preset.item} ${preset.offer} ${preset.paid}`);
+    return query.split(' ').every(term => text.includes(term));
+  }
 
   function hashText(text){
     let h=2166136261;
@@ -156,7 +163,23 @@ import {
     });
   }
   function idbGet(key){ return new Promise((resolve,reject)=>{ const tx=db.transaction(STORE,'readonly'),req=tx.objectStore(STORE).get(key);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error); }); }
-  function idbSet(key,value){ return new Promise((resolve,reject)=>{ const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(value,key);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('aborted')); }); }
+  function idbSet(key,value){
+    if (key === STATE_KEY && manualWriteFinished) {
+      const database = db;
+      // A navigation or sync update can arrive while the sale is being saved.
+      // Persist the settled state so a rolled-back sale cannot leak into that write.
+      return manualWriteFinished.then(() => {
+        if (database === db) return idbSet(key, sanitizeState(state));
+      });
+    }
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction(STORE,'readwrite');
+      tx.objectStore(STORE).put(value,key);
+      tx.oncomplete=()=>resolve();
+      tx.onerror=()=>reject(tx.error);
+      tx.onabort=()=>reject(tx.error||new Error('aborted'));
+    });
+  }
   function idbDelete(key){ return new Promise((resolve,reject)=>{ const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(key);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error); }); }
   function idbKeys(){ return new Promise((resolve,reject)=>{ const tx=db.transaction(STORE,'readonly'),req=tx.objectStore(STORE).getAllKeys();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error); }); }
 
@@ -763,6 +786,10 @@ import {
     if($('manualDate')) $('manualDate').value||=todayISO();
     if($('mobCartBatchDate')) $('mobCartBatchDate').value||=todayISO();
     if($('mobManualDate')) $('mobManualDate').value||=todayISO();
+    const services = [...new Set(state.presets.filter(p => p.active !== false).map(p => p.item).filter(Boolean))];
+    $('manualServicesList').replaceChildren(...services.sort((a, b) => a.localeCompare(b, 'ar')).map(name => new Option(name)));
+    renderManualEntry('manual');
+    renderManualEntry('mobManual');
     renderQuickServicePicker();
     renderRecentPresets();
     renderQuickCart();
@@ -792,9 +819,9 @@ import {
   }
   function addBulkPresets(){ if(quickCartSaving)return;const chosen=[...bulkPresetSelection].map(id=>state.presets.find(p=>p.id===id&&p.active!==false)).filter(Boolean);if(!chosen.length)return toast('حدد عرض واحد على الأقل.','error');chosen.forEach(p=>addToQuickCart(p.id,false));bulkPresetSelection.clear();bulkPresetMode=false;renderQuickCart();renderRecentPresets();toast(`تمت إضافة ${chosen.length} عروض للسلة. اضغط حفظ العمليات لما تخلص.`); }
   function renderPresetSearch(){
-    const q=normalize($('quickPresetSearch').value),box=$('presetDropdown');
+    const q=normalizePresetText($('quickPresetSearch').value),box=$('presetDropdown');
     if(!q){box.classList.add('hidden');box.innerHTML='';return;}
-    const matches=sortedPresets().filter(p=>normalize(`${p.item} ${p.offer} ${p.paid}`).includes(q)).slice(0,12);
+    const matches=sortedPresets().filter(p=>presetMatchesQuery(p,q)).slice(0,12);
     box.innerHTML=matches.length?matches.map(p=>`<button class="preset-option" data-id="${esc(p.id)}"><span><b>${esc(p.item)} — ${esc(p.offer)}</b><small>الداخل ${fmt(p.paid)} · المصروف ${fmt(p.deducted)}</small></span><span class="preset-money">${fmt(p.paid)} EGP</span></button>`).join(''):'<div class="empty-state">لا يوجد عرض مطابق.</div>';
     box.classList.remove('hidden');$$('#presetDropdown [data-id]').forEach(b=>b.onclick=()=>{addToQuickCart(b.dataset.id);$('quickPresetSearch').value='';box.classList.add('hidden');});
   }
@@ -1003,7 +1030,7 @@ import {
   }
 
   async function saveQuickTransaction() {
-    if(quickCartSaving||!quickCart.length)return;
+    if(quickCartSaving||manualSaving||!quickCart.length)return;
     if(!$('addDate').reportValidity())return;
     for(const input of $$('#quickCart input'))if(!input.reportValidity())return;
     const date=$('addDate').value,note=$('addNote').value.trim();
@@ -1044,10 +1071,216 @@ import {
     toast(`تم حفظ ${created.length} شحنة، كل شحنة في صف مستقل في السجل.`,'success',5000);
   }
 
-  async function saveManual(){
-    const item=$('manualItem').value.trim(),offer=$('manualOffer').value.trim();if(!item||!offer)return toast('اكتب المنتج والعرض.','error');
-    await addTransaction({date:$('manualDate').value||todayISO(),item,offer,paid:num($('manualPaid').value),deducted:num($('manualCost').value),quantity:qty($('manualQty').value),note:$('manualNote').value.trim(),source:'manual',classificationStatus:'classified'},'إضافة يدوية');
-    ['manualItem','manualOffer','manualPaid','manualCost','manualNote'].forEach(id=>$(id).value='');$('manualQty').value=1;renderAll();toast('تمت الإضافة اليدوية.');
+  // Both manual forms use the same rules and commit the sale and preset together.
+  const sameManualPrices = (preset, entry) => preset.paid === entry.paid && preset.deducted === entry.deducted;
+  const manualPresetTerms = preset => JSON.stringify([preset.id, preset.paid, preset.deducted]);
+
+  function readManualEntry(prefix) {
+    return {
+      item: $(prefix+'Item').value.trim(),
+      offer: $(prefix+'Offer').value.trim(),
+      paid: $(prefix+'Paid').valueAsNumber,
+      deducted: $(prefix+'Cost').valueAsNumber,
+      quantity: $(prefix+'Qty').valueAsNumber,
+      date: $(prefix+'Date').value,
+      note: $(prefix+'Note').value.trim()
+    };
+  }
+
+  function manualPresetPlan(entry) {
+    const item = normalizePresetText(entry.item), offer = normalizePresetText(entry.offer);
+    if (!item || !offer) return { kind: 'empty' };
+    const matches = state.presets.filter(p => normalizePresetText(p.item) === item && normalizePresetText(p.offer) === offer);
+    const exact = matches.find(p => p.active !== false && sameManualPrices(p, entry));
+    if (exact) return { kind: 'reuse', preset: exact };
+    if (!matches.length) return { kind: 'create' };
+    if (matches.length === 1 && matches[0].active !== false) return { kind: 'change', preset: matches[0] };
+    return { kind: 'manage' };
+  }
+
+  function renderManualEntry(prefix) {
+    const entry = readManualEntry(prefix);
+    const { paid, deducted, quantity } = entry;
+    const income = paid * quantity, expense = deducted * quantity, profit = income - expense;
+    for (const [suffix, amount] of [['Income', income], ['Expense', expense], ['Profit', profit]]) {
+      $(prefix+suffix).textContent = Number.isFinite(amount) ? fmt(amount) : '—';
+    }
+    $(prefix+'Profit').parentElement.dataset.result = profit < 0 ? 'loss' : profit > 0 ? 'profit' : 'neutral';
+    const margin = $(prefix+'Margin');
+    const marginPercent = profit / income * 100;
+    const showMargin = income > 0 && Number.isFinite(marginPercent);
+    margin.textContent = showMargin ? `هامش ${fmtSmart(Math.round(marginPercent * 10) / 10)}٪` : '';
+    margin.classList.toggle('hidden', !showMargin);
+
+    const item = normalizePresetText(entry.item), offer = normalizePresetText(entry.offer);
+    const suggestions = item || offer ? state.presets.flatMap(preset => {
+      const itemName = normalizePresetText(preset.item), offerName = normalizePresetText(preset.offer);
+      if (preset.active === false || !itemName.includes(item) || !offerName.includes(offer)) return [];
+      const exact = itemName === item && offerName === offer;
+      if (exact && sameManualPrices(preset, entry)) return [];
+      return [{ preset, score: exact ? 2 : itemName === item ? 1 : 0 }];
+    }).sort((a, b) => b.score - a.score || num(b.preset.usageCount) - num(a.preset.usageCount)).slice(0, 3).map(({ preset }) => preset) : [];
+    const box = $(prefix+'Suggestions');
+    const signature = JSON.stringify(suggestions.map(p => [p.id, p.item, p.offer, p.paid, p.deducted]));
+    if (box.dataset.signature !== signature) {
+      box.dataset.signature = signature;
+      box.innerHTML = suggestions.length ? `<span class="manual-suggestions-label">استخدم أسعار عرض جاهز</span>${suggestions.map(p => `
+        <button type="button" class="manual-suggestion" data-manual-preset="${esc(p.id)}">
+          <b>${esc(p.item)} · ${esc(p.offer)}</b>
+          <small>الداخل ${fmtSmart(p.paid)} · المصروف ${fmtSmart(p.deducted)} ج.م</small>
+        </button>`).join('')}` : '';
+    }
+    box.classList.toggle('hidden', !suggestions.length);
+
+    const save = $(prefix+'SavePreset').checked;
+    const plan = manualPresetPlan(entry);
+    const showUpdate = save && plan.kind === 'change' && Number.isFinite(paid) && Number.isFinite(deducted);
+    const update = $(prefix+'UpdatePreset');
+    $(prefix+'UpdateOption').classList.toggle('hidden', !showUpdate);
+    const terms = showUpdate ? manualPresetTerms(plan.preset) : '';
+    if (update.dataset.terms !== terms) {
+      update.dataset.terms = terms;
+      update.checked = false;
+    }
+    const messages = {
+      empty: 'العرض الجديد هيظهر في الكاشير وفي إدارة العروض.',
+      create: 'هيتضاف عرض جاهز بأسعار الوحدة اللي كتبتها.',
+      reuse: 'العرض موجود بنفس الأسعار. هيتسجّل استخدامه في المكتبة.',
+      change: `السعر المحفوظ ${fmtSmart(plan.preset?.paid)} ج.م والمصروف ${fmtSmart(plan.preset?.deducted)} ج.م.`,
+      manage: 'فيه عرض محفوظ بنفس الاسم. تقدر تراجع نسخه وأسعاره من إدارة العروض.'
+    };
+    const status = $(prefix+'PresetStatus');
+    let statusText = messages[plan.kind];
+    if (!save) statusText = 'هيتحفظ تسجيل العملية فقط.';
+    else if (plan.kind === 'change' && !showUpdate) statusText = 'العرض موجود. اكتب الأسعار أو اختار السعر المحفوظ.';
+    if (status.textContent !== statusText) status.textContent = statusText;
+
+    const button = $(prefix === 'manual' ? 'saveManualBtn' : 'mobSaveManualBtn');
+    button.disabled = manualSaving;
+    let label = 'حفظ العملية';
+    if (save && (plan.kind === 'create' || plan.kind === 'empty')) label = 'حفظ العملية والعرض';
+    if (showUpdate && update.checked) label = 'حفظ العملية وتحديث العرض';
+    button.textContent = manualSaving ? 'جارٍ الحفظ…' : label;
+  }
+
+  function bindManualEntry(prefix) {
+    const form = $(prefix+'Form');
+    form.oninput = event => {
+      if (['Item', 'Offer', 'Paid', 'Cost', 'SavePreset'].some(field => event.target.id === prefix+field)) {
+        $(prefix+'UpdatePreset').checked = false;
+      }
+      renderManualEntry(prefix);
+    };
+    $(prefix+'Suggestions').onclick = event => {
+      const button = event.target.closest('[data-manual-preset]');
+      const preset = state.presets.find(p => p.id === button?.dataset.manualPreset && p.active !== false);
+      if (!preset) return;
+      $(prefix+'Item').value = preset.item;
+      $(prefix+'Offer').value = preset.offer;
+      $(prefix+'Paid').value = preset.paid;
+      $(prefix+'Cost').value = preset.deducted;
+      $(prefix+'UpdatePreset').checked = false;
+      renderManualEntry(prefix);
+      $(prefix+'Paid').focus();
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      saveManualEntry(prefix);
+    };
+  }
+
+  async function saveManualEntry(prefix) {
+    if (manualSaving || quickCartSaving) return;
+    const entry = readManualEntry(prefix);
+    for (const field of ['Item', 'Offer']) {
+      const input = $(prefix+field);
+      if (!normalizePresetText(input.value)) {
+        input.focus();
+        return toast('اكتب اسم الخدمة والعرض.','error');
+      }
+    }
+    if (!Number.isSafeInteger(entry.quantity) || !Number.isFinite(entry.paid * entry.quantity + entry.deducted * entry.quantity)) {
+      return toast('راجع الكمية وأسعار الوحدة.','error');
+    }
+    const save = $(prefix+'SavePreset').checked;
+    const { kind, preset } = manualPresetPlan(entry);
+    const update = $(prefix+'UpdatePreset');
+    const updatePrices = save && kind === 'change' && update.checked && update.dataset.terms === manualPresetTerms(preset);
+    const at = nowIso();
+    const service = preset || state.presets.find(p => p.active !== false && normalizePresetText(p.item) === normalizePresetText(entry.item));
+    const sale = normalizeTransaction({
+      ...entry, item: service?.item || entry.item, offer: preset?.offer || entry.offer,
+      source: 'manual', createdAt: at, updatedAt: at
+    });
+    let savedPreset;
+    if (save && kind === 'create') {
+      savedPreset = normalizePreset({
+        item: sale.item, offer: sale.offer, paid: sale.paid, deducted: sale.deducted,
+        usageCount: entry.quantity, lastUsedAt: at, createdAt: at, updatedAt: at
+      });
+    } else if (save && (kind === 'reuse' || updatePrices)) {
+      savedPreset = {
+        ...preset, paid: entry.paid, deducted: entry.deducted, usageCount: num(preset.usageCount) + entry.quantity,
+        lastUsedAt: at, updatedAt: at
+      };
+    }
+
+    const target = state;
+    const previousAudit = target.audit, previousMeta = target.meta;
+    manualSaving = true;
+    renderManualEntry('manual');
+    renderManualEntry('mobManual');
+    target.transactions.push(sale);
+    if (savedPreset) {
+      if (preset) target.presets = target.presets.map(p => p === preset ? savedPreset : p);
+      else target.presets.push(savedPreset);
+    }
+    target.audit = [...previousAudit];
+    audit(target, 'إضافة يدوية', sale.date, {
+      item: sale.item, offer: sale.offer, paid: sale.paid, deducted: sale.deducted, quantity: sale.quantity,
+      ...(savedPreset && { preset: savedPreset.id, presetAction: updatePrices ? 'update' : kind })
+    });
+    const auditEntry = target.audit.at(-1);
+    target.meta = { ...previousMeta, updatedAt: at, reason: 'manual-entry' };
+    const savedMeta = target.meta;
+    let finishWrite;
+    try {
+      const write = idbSet(STATE_KEY, sanitizeState(target));
+      manualWriteFinished = new Promise(resolve => { finishWrite = resolve; });
+      await write;
+    } catch (error) {
+      target.transactions = target.transactions.filter(t => t.id !== sale.id);
+      if (savedPreset) target.presets = target.presets.flatMap(p => p !== savedPreset ? [p] : preset ? [preset] : []);
+      target.audit = target.audit.at(-1) === auditEntry ? previousAudit : target.audit.filter(a => a !== auditEntry);
+      if (target.meta === savedMeta && target.meta.reason === 'manual-entry') target.meta = previousMeta;
+      console.error('[MOX] Manual entry save failed', error);
+      toast('تعذر الحفظ. البيانات لسه في النموذج، جرّب تاني.','error');
+      return;
+    } finally {
+      manualWriteFinished = null;
+      finishWrite?.();
+      manualSaving = false;
+      renderManualEntry('manual');
+      renderManualEntry('mobManual');
+    }
+    if (state !== target) return;
+
+    _cloudSync(async () => {
+      // Use the latest records if a transient failure delayed the upload.
+      const transaction = target.transactions.find(t => t.id === sale.id);
+      if (!transaction) return;
+      const offer = savedPreset && target.presets.find(p => p.id === savedPreset.id);
+      return syncTransactionBatch([transaction], offer ? [offer] : []);
+    }, { useFirestoreCache: true });
+    $(prefix+'Form').reset();
+    $(prefix+'Date').value = entry.date;
+    $(prefix+'SavePreset').checked = save;
+    renderAll();
+    renderStorageInfo();
+    $(prefix+'Item').focus();
+    toast(updatePrices ? 'تم حفظ العملية وتحديث سعر العرض الجاهز.'
+      : kind === 'create' && savedPreset ? 'تم حفظ العملية وإضافة العرض للعروض الجاهزة.'
+      : 'تم حفظ العملية.', 'success');
   }
 
   // ============================================================
@@ -1561,12 +1794,12 @@ import {
   }
 
   function renderPresetManager(){
-    const q=normalize($('presetManageSearch')?.value||''),svc=$('presetServiceFilter')?.value||'';
+    const q=normalizePresetText($('presetManageSearch')?.value||''),svc=$('presetServiceFilter')?.value||'';
     const sortSelect = $('presetSortOrderSelect');
     if (sortSelect) sortSelect.value = state.settings.presetSortOrder || 'natural-asc';
     const services=[...new Set(state.presets.map(p=>p.item).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
     if($('presetServiceFilter')){$('presetServiceFilter').innerHTML='<option value="">كل الخدمات</option>'+services.map(s=>`<option ${s===svc?'selected':''}>${esc(s)}</option>`).join('')}
-    const arr=state.presets.filter(p=>(!svc||p.item===svc)&&(!q||normalize(`${p.item} ${p.offer} ${p.paid}`).includes(q))).sort(comparePresets);
+    const arr=state.presets.filter(p=>(!svc||p.item===svc)&&(!q||presetMatchesQuery(p,q))).sort(comparePresets);
 
     $('presetManageGrid').innerHTML=arr.length?arr.map(p=>{
       const svcPresets = state.presets.filter(x => x.item === p.item).sort(comparePresets);
@@ -2228,10 +2461,12 @@ import {
    * When offline (or on transient failure) the operation is queued and
    * retried automatically as soon as connectivity returns.
    */
-  function _cloudSync(fn) {
-    if (!getCurrentUser()) return; // local mode: nothing to sync
-    if (!navigator.onLine) { _queueSyncOp(fn); return; }
+  function _cloudSync(fn, { useFirestoreCache = false } = {}) {
+    const user = getCurrentUser();
+    if (!user) return;
+    if (!navigator.onLine && !useFirestoreCache) { _queueSyncOp(fn); return; }
     fn().catch(err => {
+      if (getCurrentUser()?.uid !== user.uid) return;
       if (err?.code === 'permission-denied') {
         console.warn('[MOX Sync] dropped (permission denied):', err?.message || err);
         return;
@@ -2329,7 +2564,13 @@ import {
     $('quickCart').onclick=e=>{ const button=e.target.closest('button[data-cart-action]');if(!button)return;const id=button.closest('[data-cart-id]').dataset.cartId;if(button.dataset.cartAction==='remove')removeCartItem(id);else changeCartQty(id,button.dataset.cartAction==='plus'?1:-1); };
     $('quickCart').oninput=e=>{ if(quickCartSaving||e.target.dataset.cartAction!=='price')return;const row=quickCart.find(r=>r.id===e.target.closest('[data-cart-id]').dataset.cartId);if(!row)return;row.paid=e.target.valueAsNumber;e.target.closest('[data-cart-id]').querySelector('.cart-line-total b').textContent=fmt(row.paid*row.quantity);updateCartSummary(); };
     document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.repeat&&$('view-add').classList.contains('active')&&!document.querySelector('dialog[open]')){e.preventDefault();saveQuickTransaction();} });
-    $('saveManualBtn').onclick=saveManual;
+    bindManualEntry('manual');
+    bindManualEntry('mobManual');
+    $('openManualEntryBtn').onclick = () => {
+      $('desktopManualEntry').open = true;
+      $('manualItem').focus({ preventScroll: true });
+      $('desktopManualEntry').scrollIntoView({ block: 'start' });
+    };
     $('pasteWalletBtn').onclick=async()=>{try{$('walletMessages').value=await navigator.clipboard.readText();analyzeWallet()}catch{toast('المتصفح منع القراءة التلقائية. الصق يدويًا داخل المربع.','error')}};
     $('analyzeWalletBtn').onclick=analyzeWallet;$('importWalletRowsBtn').onclick=importWalletRows;
     const rerenderHistoryFromFilter=()=>{historyPage=1;renderHistory();};
@@ -2836,13 +3077,8 @@ import {
       presets = presets.filter(p => p.item === selectedService);
     }
 
-    const q = (searchQuery || '').trim().toLowerCase();
-    if (q) {
-      presets = presets.filter(p => 
-        (p.item && p.item.toLowerCase().includes(q)) ||
-        (p.offer && p.offer.toLowerCase().includes(q))
-      );
-    }
+    const q = normalizePresetText(searchQuery);
+    if (q) presets = presets.filter(p => presetMatchesQuery(p, q));
 
     presets.sort((a, b) => {
       const favA = favorites.has(a.id) ? 1 : 0;
@@ -3205,60 +3441,8 @@ import {
       renderMobileCashier();
     } else if (tab === 'manual') {
       if ($('mobManualDate') && !$('mobManualDate').value) $('mobManualDate').value = todayISO();
-      populateMobileServicesDatalist();
-      updateMobileManualProfit();
+      renderManualEntry('mobManual');
     }
-  }
-
-  function populateMobileServicesDatalist() {
-    const list = $('mobServicesList');
-    if (!list) return;
-    const services = [...new Set(state.presets.map(p => p.item).filter(Boolean))].sort();
-    list.innerHTML = services.map(s => `<option value="${esc(s)}"></option>`).join('');
-  }
-
-  function updateMobileManualProfit() {
-    const paid = num($('mobManualPaid')?.value);
-    const cost = num($('mobManualCost')?.value);
-    const qtyVal = qty($('mobManualQty')?.value || 1);
-    const profit = (paid - cost) * qtyVal;
-    const badge = $('mobManualProfitBadge');
-    const val = $('mobManualProfitVal');
-    if (!badge || !val) return;
-    val.textContent = `${profit >= 0 ? '+' : ''}${fmt(profit)} EGP (${paid > 0 ? Math.round((profit / (paid * qtyVal)) * 100) : 0}%)`;
-    badge.className = `mob-manual-profit-box ${profit > 0 ? 'positive' : profit < 0 ? 'negative' : 'neutral'}`;
-  }
-
-  async function saveMobileManual() {
-    const item = $('mobManualItem')?.value.trim();
-    const offer = $('mobManualOffer')?.value.trim();
-    if (!item || !offer) return toast('يرجى إدخال اسم الخدمة والعرض.', 'error');
-
-    const paid = num($('mobManualPaid')?.value);
-    const cost = num($('mobManualCost')?.value);
-    const date = $('mobManualDate')?.value || todayISO();
-    const quantity = qty($('mobManualQty')?.value || 1);
-    const note = $('mobManualNote')?.value.trim() || '';
-
-    await addTransaction({
-      date,
-      item,
-      offer,
-      paid,
-      deducted: cost,
-      quantity,
-      note,
-      source: 'manual',
-      classificationStatus: 'classified'
-    }, 'إضافة عملية يدويًا');
-
-    ['mobManualItem', 'mobManualOffer', 'mobManualPaid', 'mobManualCost', 'mobManualNote'].forEach(id => {
-      if ($(id)) $(id).value = '';
-    });
-    if ($('mobManualQty')) $('mobManualQty').value = 1;
-    updateMobileManualProfit();
-    renderAll();
-    toast('تم حفظ العملية يدويًا بنجاح.', 'success');
   }
 
   async function mobPasteWallet() {
@@ -3462,10 +3646,10 @@ import {
     }
 
     // Filter presets
-    const searchVal = normalize($('mobCartPresetSearch')?.value || '');
+    const searchVal = normalizePresetText($('mobCartPresetSearch')?.value || '');
     let filtered = _mobCartServiceFilter ? all.filter(p => p.item === _mobCartServiceFilter) : all;
     if (searchVal) {
-      filtered = filtered.filter(p => normalize(`${p.item} ${p.offer} ${p.paid}`).includes(searchVal));
+      filtered = filtered.filter(p => presetMatchesQuery(p, searchVal));
     }
 
     // Update meta
@@ -3651,7 +3835,7 @@ import {
     const cartDropdown = $('mobCartPresetDropdown');
     if (cartSearch) {
       cartSearch.oninput = () => {
-        const q = normalize(cartSearch.value);
+        const q = normalizePresetText(cartSearch.value);
         if (cartSearchClear) cartSearchClear.classList.toggle('hidden', !q);
         if (!q) {
           if (cartDropdown) {
@@ -3661,7 +3845,7 @@ import {
           renderMobileCashier();
           return;
         }
-        const matches = sortedPresets().filter(p => normalize(`${p.item} ${p.offer} ${p.paid}`).includes(q)).slice(0, 8);
+        const matches = sortedPresets().filter(p => presetMatchesQuery(p, q)).slice(0, 8);
         if (cartDropdown) {
           cartDropdown.innerHTML = matches.length ? matches.map(p => `<button type="button" class="mob-preset-option" data-id="${esc(p.id)}">
             <div>
@@ -3747,13 +3931,6 @@ import {
         setSettingsTab('presets');
       };
     }
-
-    // Manual Form Listeners
-    $('mobManualPaid')?.addEventListener('input', updateMobileManualProfit);
-    $('mobManualCost')?.addEventListener('input', updateMobileManualProfit);
-    $('mobManualQty')?.addEventListener('input', updateMobileManualProfit);
-    const saveManualBtn = $('mobSaveManualBtn');
-    if (saveManualBtn) saveManualBtn.onclick = saveMobileManual;
 
     // Wallet Import Listeners
     const pasteWalletBtn = $('mobPasteWalletBtn');
@@ -3951,7 +4128,12 @@ import {
     _isStartingApp = true;
     try {
       // Set user-scoped IndexedDB name to prevent data bleed.
-      DB_NAME = user ? `mox-v4-${user.uid}` : 'mox-v4-db';
+      const databaseName = user ? `mox-v4-${user.uid}` : 'mox-v4-db';
+      if (databaseName !== DB_NAME) {
+        $('manualForm').reset();
+        $('mobManualForm').reset();
+      }
+      DB_NAME = databaseName;
 
       // Show main app shell.
       const appShell = document.getElementById('app');

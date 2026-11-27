@@ -306,12 +306,13 @@ export async function uploadFullState(state, onProgress) {
 /**
  * Sync a batch of transactions (e.g., after cashier save).
  */
-export async function syncTransactionBatch(transactions) {
+export async function syncTransactionBatch(transactions, presets = []) {
   if (!_db || !_uid || !transactions.length) return;
-  setSyncStatus(SyncStatus.SYNCING);
+  if (navigator.onLine) setSyncStatus(SyncStatus.SYNCING);
   try {
     const batch = writeBatch(_db);
     transactions.forEach(t => batch.set(docRef(_uid, 'transactions', t.id), _toFirestore(t)));
+    presets.forEach(p => batch.set(docRef(_uid, 'presets', p.id), _toFirestore(p), { merge: true }));
     await batch.commit();
     setSyncStatus(SyncStatus.ONLINE, 0);
   } catch (err) {
