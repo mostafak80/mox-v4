@@ -70,7 +70,8 @@ function cleanWorkspace(stored) {
     deletedStack: cleanStack(stored.deletedStack),
     settings: settingsWith(stored.settings),
     exchange: stored.exchange && validatedRates(stored.exchange.rates) ? stored.exchange : null,
-    draft: cleanDraft(stored.draft)
+    draft: cleanDraft(stored.draft),
+    ...(stored.cloud && { cloud: stored.cloud })
   };
 }
 
@@ -155,6 +156,7 @@ export function mergeBackup(state, data) {
   return {
     added: added.length,
     state: {
+      ...state,
       history: [...state.history, ...added],
       deletedStack,
       settings,

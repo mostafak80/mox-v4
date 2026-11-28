@@ -20,9 +20,10 @@ import { getFirebaseDb } from './firebase.js';
 import { FIRESTORE_REALTIME, MIGRATION_BATCH_SIZE } from './firebase-config.js';
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  writeBatch, serverTimestamp, onSnapshot, query, orderBy, limit,
+  writeBatch, runTransaction, serverTimestamp, onSnapshot, query, orderBy, limit,
   Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { compareRevision } from './mox1/sync-state.js';
 
 // ============================================================
 // Sync Status
@@ -330,6 +331,48 @@ export async function syncPresetBatch(presets) {
   const batch = writeBatch(_db);
   presets.forEach(p => batch.set(docRef(_uid, 'presets', p.id), _toFirestore(p), { merge: true }));
   await batch.commit();
+}
+
+export function createMox1CloudBridge(uid) {
+  const database = _db;
+  if (!database || _uid !== uid) return null;
+  const collectionRef = collection(database, 'users', uid, 'mox1Ledger');
+  const isCurrentUser = () => _uid === uid && _db === database;
+  return {
+    subscribe(receive, onError) {
+      let initial = true;
+      return onSnapshot(collectionRef, { includeMetadataChanges: true }, snapshot => {
+        if (!isCurrentUser() || snapshot.metadata.fromCache) return;
+        const documents = initial ? snapshot.docs : snapshot.docChanges({ includeMetadataChanges: true }).map(change => change.doc);
+        const records = documents.filter(item => item.exists() && !item.metadata.hasPendingWrites).map(item => item.data());
+        if (initial || records.length) receive(records);
+        initial = false;
+      }, onError);
+    },
+    async write(records) {
+      if (!isCurrentUser()) throw new Error('mox 1 account changed');
+      const refs = await Promise.all(records.map(async record => {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(record.key));
+        const id = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+        return doc(collectionRef, id);
+      }));
+      return runTransaction(database, async transaction => {
+        if (!isCurrentUser()) throw new Error('mox 1 account changed');
+        const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)));
+        const conflicts = [];
+        snapshots.forEach((snapshot, index) => {
+          const existing = snapshot.data();
+          const incoming = records[index];
+          if (existing?.revision && compareRevision(existing.revision, incoming.revision) >= 0) {
+            conflicts.push(existing);
+            return;
+          }
+          transaction.set(refs[index], incoming);
+        });
+        return conflicts;
+      });
+    }
+  };
 }
 
 // ============================================================

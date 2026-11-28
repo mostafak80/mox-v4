@@ -1,8 +1,9 @@
 import {
-  FALLBACK_RATES, calculate, dateLabel, dayISO, identity, money, number, parseMessages, round, searchText, summarize
+  DEFAULT_SETTINGS, FALLBACK_RATES, calculate, dateLabel, dayISO, identity, money, number, parseMessages, round, searchText, summarize
 } from './engine.js';
 import { createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js';
 import { parseProviderRates, PUBLIC_RATES_URL, requestRates, validateMarketRates } from './market-rates.js';
+import { acknowledgeCloudRecords, applyCloudRecords, seedCloudState, trackCloudChanges } from './sync-state.js';
 
 const $ = id => document.getElementById(id);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -10,6 +11,8 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[character]);
 const PAGE_SIZE = 12;
+const SYNC_BATCH_SIZE = 120;
+const cloud = window.frameElement?.mox1Cloud || null;
 const EXAMPLE = `شراء إنترنت
 عبر: *1234, Visa
 ب: 209.99 EGP
@@ -34,6 +37,12 @@ let manualMode;
 let resultCache;
 let writeQueue = Promise.resolve();
 let savingSelection = false;
+let cloudReady = false;
+let cloudFlushing = false;
+let cloudProblem = false;
+let cloudStopped = false;
+let cloudUnsubscribe;
+let cloudRetry;
 const pages = { result: 1, history: 1 };
 let filteredHistory = [];
 
@@ -48,10 +57,15 @@ function scrollTo(element = $('mox1Workspace')) {
   element.scrollIntoView({ block: 'start' });
 }
 
-function commit(update) {
+function commit(update, { track = true } = {}) {
   const write = writeQueue.then(async () => {
     try {
-      state = await updateWorkspace(current => update(current || state));
+      state = await updateWorkspace(stored => {
+        const current = stored || state;
+        if (!cloud || !track) return update(current);
+        const before = seedCloudState(current, DEFAULT_SETTINGS);
+        return trackCloudChanges(before, update(before), { at: Date.now(), id: newId() });
+      });
       return true;
     } catch (error) {
       console.error('[mox 1] Local save failed', error);
@@ -60,7 +74,107 @@ function commit(update) {
     }
   });
   writeQueue = write;
+  if (cloud && track) write.then(saved => {
+    if (saved) {
+      renderCloudStatus();
+      flushCloud();
+    }
+  });
   return write;
+}
+
+function renderCloudStatus() {
+  const status = $('mox1CloudStatus');
+  const button = $('mox1SyncNow');
+  const count = Object.keys(state.cloud?.pending || {}).length;
+  button.hidden = !cloud;
+  button.disabled = cloudFlushing || !navigator.onLine;
+  status.dataset.tone = cloudProblem ? 'error' : 'ok';
+  if (!cloud) status.textContent = 'الوضع المحلي · سجّل الدخول للمزامنة بين الأجهزة';
+  else if (!navigator.onLine) status.textContent = 'بدون إنترنت · التغييرات محفوظة على الجهاز';
+  else if (cloudProblem) status.textContent = 'تعذّرت المزامنة مؤقتًا · بياناتك محفوظة على الجهاز';
+  else if (count) status.textContent = `جارٍ مزامنة ${count.toLocaleString('ar-EG')} تغيير مع حسابك`;
+  else if (!cloudReady) status.textContent = 'جارٍ الاتصال بسجل حسابك…';
+  else status.textContent = '✓ تمت مزامنة سجل mox 1 مع حسابك';
+}
+
+function refreshCloudViews(previousSettings) {
+  if (previousSettings.sarToEgp !== state.settings.sarToEgp || previousSettings.egpPerUsd !== state.settings.egpPerUsd) {
+    $('rateSarEgp').value = state.settings.sarToEgp;
+    $('rateEgpUsd').value = state.settings.egpPerUsd;
+  }
+  renderBalance();
+  if (activeTab === 'history') renderHistory();
+  if (activeTab === 'results') renderResults();
+}
+
+async function receiveCloud(records) {
+  if (cloudStopped) return;
+  const previousSettings = state.settings;
+  let changed = false;
+  if (records.length && !await commit(current => {
+    const seeded = seedCloudState(current, DEFAULT_SETTINGS);
+    const merged = applyCloudRecords(seeded, records);
+    changed = merged !== seeded;
+    return merged;
+  }, { track: false })) {
+    cloudProblem = true;
+    renderCloudStatus();
+    return;
+  }
+  cloudReady = true;
+  cloudProblem = false;
+  if (changed) refreshCloudViews(previousSettings);
+  renderCloudStatus();
+  flushCloud();
+}
+
+function connectCloud() {
+  if (!cloud || cloudStopped || cloudUnsubscribe) return;
+  try {
+    cloudUnsubscribe = cloud.subscribe(receiveCloud, () => {
+      cloudUnsubscribe = null;
+      cloudReady = false;
+      cloudProblem = true;
+      renderCloudStatus();
+    });
+  } catch {
+    cloudProblem = true;
+    renderCloudStatus();
+  }
+}
+
+async function flushCloud() {
+  if (!cloudReady || cloudFlushing || cloudStopped || !navigator.onLine || !state.cloud) return;
+  if (!Object.keys(state.cloud.pending).length) return;
+  clearTimeout(cloudRetry);
+  cloudFlushing = true;
+  cloudProblem = false;
+  renderCloudStatus();
+  try {
+    while (!cloudStopped && navigator.onLine) {
+      const batch = Object.values(state.cloud.pending).slice(0, SYNC_BATCH_SIZE);
+      if (!batch.length) break;
+      const conflicts = await cloud.write(batch);
+      if (cloudStopped) return;
+      const previousSettings = state.settings;
+      let changed = false;
+      const saved = await commit(current => {
+        const merged = applyCloudRecords(current, conflicts);
+        changed = merged !== current;
+        return acknowledgeCloudRecords(merged, batch);
+      }, { track: false });
+      if (!saved) throw new Error('Could not persist mox 1 sync progress');
+      if (changed) refreshCloudViews(previousSettings);
+      renderCloudStatus();
+    }
+  } catch (error) {
+    cloudProblem = true;
+    if (!cloudStopped && error?.code !== 'permission-denied') cloudRetry = setTimeout(flushCloud, 15000);
+  } finally {
+    cloudFlushing = false;
+    if (!cloudStopped) renderCloudStatus();
+  }
 }
 
 function metric(id, amount, currency = 'SAR') {
@@ -326,7 +440,7 @@ async function saveSelection() {
   openTab('history');
 }
 
-function historyMarkup(row) {
+function historyMarkup(row, detailsOpen) {
   const added = row.type === 'add';
   const details = wrapDetails([
     ['المبلغ الأصلي', amountLabel(row.amount, row.currency || 'SAR')], ['تاريخ الحفظ', dateLabel(row.savedAt)],
@@ -334,13 +448,13 @@ function historyMarkup(row) {
     ['الدولة', row.country], ['عبر', row.channel], ['رسوم التحويل', row.fxFee], ['الضريبة', amountLabel(row.vatSAR, 'SAR')],
     ['رسوم العملية', amountLabel(row.operationFeeSAR, 'SAR')], ['الرصيد المتبقي', amountLabel(row.remainingBalanceSAR, 'SAR')]
   ]);
-  return `<article class="record history-record">
+  return `<article class="record history-record" data-history-id="${esc(row.id)}">
     <div class="record-main">
       <div><div class="record-title">${esc(row.merchant || row.note || 'عملية رصيد')} ${row.isDuplicate ? '<span class="tag">مكررة</span>' : ''}</div>
         <div class="record-meta"><span>${added ? 'إضافة' : 'خصم'}</span><bdi>${esc(row.operationDate || row.savedDay || '—')}</bdi></div></div>
       <strong class="record-value ${added ? '' : 'debit'}" dir="ltr">${added ? '+' : '−'}${money(row.fixedSAR)} <small>SAR</small></strong>
     </div>
-    <details class="record-details"><summary>تفاصيل العملية</summary><dl class="detail-grid">${details}</dl>
+    <details class="record-details"${detailsOpen ? ' open' : ''}><summary>تفاصيل العملية</summary><dl class="detail-grid">${details}</dl>
       <button class="text-button delete-action" type="button" data-delete="${esc(row.id)}">حذف العملية</button>
     </details>
   </article>`;
@@ -355,8 +469,9 @@ function renderHistory() {
       && matchesQuery(query, row.merchant, row.note, row.card, row.channel, row.country, row.account, row.currency, row.amount);
   }).sort((a, b) => String(b.savedAt || '').localeCompare(a.savedAt || ''));
   const total = summarize(filteredHistory);
+  const open = new Set($$('#historyList .record-details[open]').map(details => details.closest('[data-history-id]').dataset.historyId));
   $('historyMeta').textContent = `${filteredHistory.length} من ${state.history.length} عملية · صافي المعروض ${money(total.net)} ريال`;
-  $('historyList').innerHTML = pageSlice('history', filteredHistory).map(historyMarkup).join('')
+  $('historyList').innerHTML = pageSlice('history', filteredHistory).map(row => historyMarkup(row, open.has(row.id))).join('')
     || `<p>${state.history.length ? 'مفيش عمليات مطابقة للفلاتر.' : 'السجل فاضي. أضف رصيد أو احفظ عمليات من النتائج.'}</p>`;
   $('undoDelete').disabled = !state.deletedStack.length;
   $('undoBatch').disabled = !state.history.some(row => row.source === 'save_button');
@@ -615,6 +730,7 @@ function bindEvents() {
     notify('تم حفظ الأسعار الثابتة.');
   };
   $('refreshRates').onclick = refreshRates;
+  $('mox1SyncNow').onclick = () => { connectCloud(); flushCloud(); };
 
   $('resultSearch').oninput = () => { pages.result = 1; renderResults(); };
   $('resultSort').onchange = () => { pages.result = 1; renderResults(); };
@@ -686,6 +802,7 @@ async function start() {
   hostWindow.addEventListener('resize', measure);
   window.addEventListener('pagehide', () => hostWindow.removeEventListener('resize', measure), { once: true });
   state = await loadWorkspace();
+  if (cloud) await commit(current => seedCloudState(current, DEFAULT_SETTINGS), { track: false });
   $('messages').value = state.draft.text;
   updateDraftMeta();
   renderBalance();
@@ -694,6 +811,23 @@ async function start() {
   $('resultCount').textContent = state.draft.entries.length;
   $('resultCount').hidden = !state.draft.entries.length;
   bindEvents();
+  renderCloudStatus();
+  if (cloud) {
+    const resumeCloud = () => { renderCloudStatus(); connectCloud(); flushCloud(); };
+    window.addEventListener('online', resumeCloud);
+    window.addEventListener('offline', renderCloudStatus);
+    window.addEventListener('pagehide', event => {
+      cloudStopped = true;
+      clearTimeout(cloudRetry);
+      cloudUnsubscribe?.();
+      cloudUnsubscribe = null;
+      if (event.persisted) cloudReady = false;
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) { cloudStopped = false; resumeCloud(); }
+    });
+    connectCloud();
+  }
 }
 
 start().catch(error => {

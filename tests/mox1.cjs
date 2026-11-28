@@ -43,6 +43,25 @@ Date: 20/05/26 22:25`
   assert.equal(fixed.fixed_egp, 566.16);
 }
 
+async function verifyCloudMerging() {
+  const { applyCloudRecords, seedCloudState, trackCloudChanges, acknowledgeCloudRecords } = await import('../mox1/sync-state.js');
+  const settings = { sarToEgp: 14, egpPerUsd: 53 };
+  const row = { id: 'old/record', type: 'deduct', amount: 2, fixedSAR: 2, raw: 'private draft' };
+  let local = seedCloudState({ history: [row], settings }, settings);
+  const [seed] = Object.values(local.cloud.pending);
+  assert.equal(Object.hasOwn(seed.row, 'raw'), false);
+  const deletion = { ...seed, row: null, revision: { at: 15, id: 'other' } };
+  local = applyCloudRecords(local, [deletion]);
+  assert.equal(local.history.length, 0);
+  assert.equal(Object.keys(local.cloud.pending).length, 0);
+  local = trackCloudChanges(local, { ...local, history: [row] }, { at: 11, id: 'this' });
+  const [restored] = Object.values(local.cloud.pending);
+  assert.equal(restored.revision.at, 16);
+  local = acknowledgeCloudRecords(applyCloudRecords(local, [deletion]), [seed]);
+  assert.equal(local.history.length, 1);
+  assert.equal(Object.keys(local.cloud.pending).length, 1);
+}
+
 async function verifyRatesHandler() {
   const { default: handler } = await import('../api/market-rates.js');
   const originalFetch = global.fetch;
@@ -91,6 +110,7 @@ async function verifyRatesHandler() {
 
 async function run() {
   await verifyEngine();
+  await verifyCloudMerging();
   await verifyRatesHandler();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -237,8 +257,54 @@ async function run() {
     await frame.getByText('تحويل الرسائل وسجل الرصيد', { exact: true }).waitFor();
     assert.match(await element('heroBalance').textContent(), /^0.00/);
     assert.equal(await element('messages').inputValue(), '');
+    const signedInUrl = url + '/?signed-in#mox1';
+    const otherDevice = await openPage(browser, signedInUrl, 390);
+    const otherFrame = otherDevice.frameLocator('#mox1Frame');
+    const other = id => otherFrame.locator('#' + id);
+    const synced = /تمت مزامنة سجل mox 1/;
+    await element('mox1CloudStatus').filter({ hasText: synced }).waitFor();
+    await other('mox1CloudStatus').filter({ hasText: synced }).waitFor();
+    const cloudLedger = history.slice(0, 250);
+    await element('backupFile').setInputFiles({
+      name: 'sync-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ history: cloudLedger }))
+    });
+    await element('historyMeta').filter({ hasText: '250 من 250' }).waitFor();
+    await element('mox1CloudStatus').filter({ hasText: synced }).waitFor();
+    await other('tab-history').click();
+    await other('historyMeta').filter({ hasText: '250 من 250' }).waitFor();
+    assert.match(await other('historyBalance').textContent(), /^250.00/);
+
+    await otherDevice.frames().find(item => item.url().endsWith('/mox1/index.html')).evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+      window.dispatchEvent(new Event('offline'));
+    });
+    await otherFrame.locator('#pane-history [data-open-manual="balance"]').click();
+    await other('manualAmount').fill('50');
+    await other('manualNote').fill('من جهاز تاني');
+    await other('manualSubmit').click();
+    await other('historyMeta').filter({ hasText: '251 من 251' }).waitFor();
+    assert.match(await element('historyMeta').textContent(), /250 من 250/);
+    await otherDevice.frames().find(item => item.url().endsWith('/mox1/index.html')).evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+      window.dispatchEvent(new Event('online'));
+    });
+    await element('historyMeta').filter({ hasText: '251 من 251' }).waitFor();
+    await other('historySearch').fill('من جهاز تاني');
+    await otherFrame.locator('.history-record summary').click();
+    await otherFrame.locator('[data-delete]').click();
+    await element('historyMeta').filter({ hasText: '250 من 250' }).waitFor();
+    await otherFrame.locator('.data-tools summary').click();
+    await other('undoDelete').click();
+    await element('historyMeta').filter({ hasText: '251 من 251' }).waitFor();
+
+    await element('ratePanel').locator('summary').click();
+    await element('rateSarEgp').fill('18');
+    await element('rateForm').getByRole('button').click();
+    await other('ratePanel').locator('summary').click();
+    await otherDevice.waitForFunction(() => document.querySelector('#mox1Frame').contentDocument?.getElementById('rateSarEgp')?.value === '18',
+      null, { timeout: 7000 });
     assert.deepEqual(errors, []);
-    console.log('mox 1: parser, selection, IndexedDB migration and large backup, profile isolation and both rate sources passed.');
+    console.log('mox 1: rates, large backup, account isolation, two devices, offline replay, deletion and settings sync passed.');
   } finally {
     await browser.close();
   }

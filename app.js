@@ -12,7 +12,7 @@ import {
 } from './auth.js';
 
 import {
-  initCloudSync, stopCloudSync, loadCloudState, syncTransaction,
+  initCloudSync, stopCloudSync, loadCloudState, syncTransaction, createMox1CloudBridge,
   syncDeleteTransaction, syncPreset, syncDeletePreset, syncSettings,
   syncFixedExpense, syncDeleteFixedExpense, syncVariableExpense,
   syncDeleteVariableExpense, syncTransactionBatch, syncPresetBatch,
@@ -446,6 +446,8 @@ import {
     const frame = $('mox1Frame');
     if (!frame.hasAttribute('src')) {
       frame.dataset.storageScope = DB_NAME;
+      const user = getCurrentUser();
+      frame.mox1Cloud = user && DB_NAME === `mox-v4-${user.uid}` ? createMox1CloudBridge(user.uid) : null;
       frame.onload = () => {
         mox1FrameObserver?.disconnect();
         const workspace = frame.contentDocument?.getElementById('mox1Workspace');
@@ -4163,6 +4165,7 @@ import {
         $('manualForm').reset();
         $('mobManualForm').reset();
         mox1FrameObserver?.disconnect();
+        $('mox1Frame').mox1Cloud = null;
         $('mox1Frame').removeAttribute('src');
       }
       DB_NAME = databaseName;

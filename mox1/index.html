@@ -8,8 +8,8 @@
   <title>mox 1 | التحويل وسجل الرصيد</title>
   <link rel="icon" href="../assets/logo.png">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./style.css?v=23">
+  <script type="module" src="./app.js?v=23"></script>
 </head>
 <body>
   <main id="mox1Workspace" class="workspace" inert>
@@ -26,6 +26,10 @@
       </div>
     </header>
     <a class="back-link" href="../">الرجوع إلى MOX‑V4</a>
+    <div class="cloud-bar">
+      <span id="mox1CloudStatus" role="status">السجل محفوظ على الجهاز</span>
+      <button id="mox1SyncNow" class="text-button" type="button" hidden>مزامنة الآن</button>
+    </div>
 
     <nav class="tabs" aria-label="أقسام mox 1" role="tablist">
       <button type="button" id="tab-convert" role="tab" aria-selected="true" aria-controls="pane-convert" data-tab="convert">التحويل</button>
@@ -149,7 +153,7 @@
         </article>
         <details class="card data-tools">
           <summary>النسخ الاحتياطي وإدارة السجل</summary>
-          <p>سجل mox 1 محفوظ على الجهاز ده. تقدر تنقله بين الأجهزة بملف نسخة احتياطية.</p>
+          <p>السجل والأسعار الثابتة بيتزامنوا مع حساب Google عند تسجيل الدخول. نصوص الرسائل والمسودات بتتحفظ على الجهاز.</p>
           <div class="actions">
             <button class="button secondary" type="button" id="exportBackup">تحميل نسخة</button>
             <button class="button secondary" type="button" data-import-backup>استيراد نسخة</button>

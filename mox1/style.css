@@ -28,6 +28,9 @@ body:not(.embedded) .workspace { padding: 20px max(12px, env(safe-area-inset-rig
 body:not(.embedded) { background: #0b1322; min-height: 100vh; }
 .embedded .back-link { display: none; }
 .back-link { display: inline-flex; align-items: center; min-height: 44px; margin-block: 5px; }
+.cloud-bar { display: flex; justify-content: space-between; align-items: center; gap: 7px; min-height: 30px; margin-top: 5px; padding-inline: 4px; color: var(--muted); font-size: .8125rem; }
+.cloud-bar .text-button { min-height: 34px; font-size: .8125rem; white-space: nowrap; }
+#mox1CloudStatus[data-tone="error"] { color: var(--red); }
 
 .hero {
   display: grid;

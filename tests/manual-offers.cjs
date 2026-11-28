@@ -7,8 +7,21 @@ const { chromium } = require('playwright');
 
 const root = path.join(__dirname, '..');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const mockLedgers = new Map();
 const server = http.createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
+  if (pathname.startsWith('/__test-mox1-cloud/')) {
+    const uid = pathname.split('/').at(-1);
+    if (!mockLedgers.has(uid)) mockLedgers.set(uid, new Map());
+    const documents = mockLedgers.get(uid);
+    if (req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      for (const [id, value] of JSON.parse(Buffer.concat(chunks).toString())) documents.set(id, value);
+    }
+    res.setHeader('Content-Type', 'application/json');
+    return res.end(JSON.stringify([...documents]));
+  }
   const filename = path.resolve(root, pathname === '/' ? 'index.html' : '.' + pathname);
   try {
     if (!filename.startsWith(root + path.sep)) throw new Error('Outside test root');
@@ -34,10 +47,41 @@ const sdk = {
   'firebase-firestore.js': `
     export const getFirestore = () => ({}), initializeFirestore = () => ({}),
       persistentLocalCache = () => ({}), persistentMultipleTabManager = () => ({}),
-      collection = (_, ...parts) => parts, doc = collection, query = collection, orderBy = collection,
+      collection = (_, ...parts) => parts, doc = (base, ...parts) => Array.isArray(base) ? [...base, ...parts] : parts,
+      query = collection, orderBy = collection,
       limit = collection, getDoc = async () => ({ exists: () => false }), getDocs = async () => ({ docs: [] }),
-      setDoc = async () => {}, updateDoc = setDoc, deleteDoc = setDoc, onSnapshot = () => () => {},
+      setDoc = async () => {}, updateDoc = setDoc, deleteDoc = setDoc,
       Timestamp = class {}, serverTimestamp = () => null;
+    const ledgerUrl = uid => '/__test-mox1-cloud/' + uid;
+    const snapshot = value => ({ data: () => value, exists: () => Boolean(value), metadata: { hasPendingWrites: false } });
+    export function onSnapshot(ref, options, callback) {
+      if (ref.at(-1) !== 'mox1Ledger') return () => {};
+      let previous;
+      const read = async () => {
+        const text = await (await fetch(ledgerUrl(ref[1]))).text();
+        if (text === previous) return;
+        previous = text;
+        const docs = JSON.parse(text).map(([, value]) => snapshot(value));
+        callback({ docs, metadata: { fromCache: false }, docChanges: () => docs.map(doc => ({ doc })) });
+      };
+      read();
+      const timer = setInterval(read, 85);
+      return () => clearInterval(timer);
+    }
+    export async function runTransaction(_, callback) {
+      const writes = [];
+      let url, current;
+      const result = await callback({
+        get: async ref => {
+          url = ledgerUrl(ref[1]);
+          current ||= fetch(url).then(response => response.json()).then(records => new Map(records));
+          return snapshot((await current).get(ref.at(-1)));
+        },
+        set: (ref, value) => writes.push([ref.at(-1), value])
+      });
+      if (writes.length) await fetch(url, { method: 'POST', body: JSON.stringify(writes) });
+      return result;
+    }
     export function writeBatch() {
       const records = [];
       return {
