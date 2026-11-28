@@ -39,7 +39,7 @@ let writeQueue = Promise.resolve();
 let savingSelection = false;
 let cloudReady = false;
 let cloudFlushing = false;
-let cloudProblem = false;
+let cloudProblem = '';
 let cloudStopped = false;
 let cloudUnsubscribe;
 let cloudRetry;
@@ -92,10 +92,18 @@ function renderCloudStatus() {
   status.dataset.tone = cloudProblem ? 'error' : 'ok';
   if (!cloud) status.textContent = 'الوضع المحلي · سجّل الدخول للمزامنة بين الأجهزة';
   else if (!navigator.onLine) status.textContent = 'بدون إنترنت · التغييرات محفوظة على الجهاز';
-  else if (cloudProblem) status.textContent = 'تعذّرت المزامنة مؤقتًا · بياناتك محفوظة على الجهاز';
+  else if (cloudProblem) status.textContent = cloudProblem;
   else if (count) status.textContent = `جارٍ مزامنة ${count.toLocaleString('ar-EG')} تغيير مع حسابك`;
   else if (!cloudReady) status.textContent = 'جارٍ الاتصال بسجل حسابك…';
   else status.textContent = '✓ تمت مزامنة سجل mox 1 مع حسابك';
+}
+
+function reportCloudProblem(error, action) {
+  const code = String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9-]/g, '');
+  console.warn('[mox 1] Cloud sync failure', action, code);
+  cloudProblem = action === 'read' ? `تعذّر فتح السجل السحابي (${code}) · البيانات محفوظة على الجهاز`
+    : `تعذّر رفع تغييرات السجل (${code}) · البيانات محفوظة على الجهاز`;
+  renderCloudStatus();
 }
 
 function refreshCloudViews(previousSettings) {
@@ -118,12 +126,11 @@ async function receiveCloud(records) {
     changed = merged !== seeded;
     return merged;
   }, { track: false })) {
-    cloudProblem = true;
-    renderCloudStatus();
+    reportCloudProblem({ code: 'local-write' }, 'write');
     return;
   }
   cloudReady = true;
-  cloudProblem = false;
+  cloudProblem = '';
   if (changed) refreshCloudViews(previousSettings);
   renderCloudStatus();
   flushCloud();
@@ -132,15 +139,13 @@ async function receiveCloud(records) {
 function connectCloud() {
   if (!cloud || cloudStopped || cloudUnsubscribe) return;
   try {
-    cloudUnsubscribe = cloud.subscribe(receiveCloud, () => {
+    cloudUnsubscribe = cloud.subscribe(receiveCloud, error => {
       cloudUnsubscribe = null;
       cloudReady = false;
-      cloudProblem = true;
-      renderCloudStatus();
+      reportCloudProblem(error, 'read');
     });
-  } catch {
-    cloudProblem = true;
-    renderCloudStatus();
+  } catch (error) {
+    reportCloudProblem(error, 'read');
   }
 }
 
@@ -149,7 +154,7 @@ async function flushCloud() {
   if (!Object.keys(state.cloud.pending).length) return;
   clearTimeout(cloudRetry);
   cloudFlushing = true;
-  cloudProblem = false;
+  cloudProblem = '';
   renderCloudStatus();
   try {
     while (!cloudStopped && navigator.onLine) {
@@ -169,7 +174,7 @@ async function flushCloud() {
       renderCloudStatus();
     }
   } catch (error) {
-    cloudProblem = true;
+    reportCloudProblem(error, 'write');
     if (!cloudStopped && error?.code !== 'permission-denied') cloudRetry = setTimeout(flushCloud, 15000);
   } finally {
     cloudFlushing = false;
