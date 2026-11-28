@@ -3,7 +3,7 @@ import {
 } from './engine.js';
 import { createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js';
 import { parseProviderRates, PUBLIC_RATES_URL, requestRates, validateMarketRates } from './market-rates.js';
-import { acknowledgeCloudRecords, applyCloudRecords, seedCloudState, trackCloudChanges } from './sync-state.js';
+import { acknowledgeCloudRecords, applyCloudRecords, seedCloudState, trackCloudChanges } from './sync-state.js?v=24';
 
 const $ = id => document.getElementById(id);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -160,17 +160,10 @@ async function flushCloud() {
     while (!cloudStopped && navigator.onLine) {
       const batch = Object.values(state.cloud.pending).slice(0, SYNC_BATCH_SIZE);
       if (!batch.length) break;
-      const conflicts = await cloud.write(batch);
+      await cloud.write(batch);
       if (cloudStopped) return;
-      const previousSettings = state.settings;
-      let changed = false;
-      const saved = await commit(current => {
-        const merged = applyCloudRecords(current, conflicts);
-        changed = merged !== current;
-        return acknowledgeCloudRecords(merged, batch);
-      }, { track: false });
+      const saved = await commit(current => acknowledgeCloudRecords(current, batch), { track: false });
       if (!saved) throw new Error('Could not persist mox 1 sync progress');
-      if (changed) refreshCloudViews(previousSettings);
       renderCloudStatus();
     }
   } catch (error) {

@@ -68,25 +68,21 @@ const sdk = {
       const timer = setInterval(read, 85);
       return () => clearInterval(timer);
     }
-    export async function runTransaction(_, callback) {
-      const writes = [];
-      let url, current;
-      const result = await callback({
-        get: async ref => {
-          url = ledgerUrl(ref[1]);
-          current ||= fetch(url).then(response => response.json()).then(records => new Map(records));
-          return snapshot((await current).get(ref.at(-1)));
-        },
-        set: (ref, value) => writes.push([ref.at(-1), value])
-      });
-      if (writes.length) await fetch(url, { method: 'POST', body: JSON.stringify(writes) });
-      return result;
-    }
     export function writeBatch() {
       const records = [];
       return {
-        set: (path, data) => records.push({ path, data }),
-        commit: async () => (window.savedBatches ??= []).push(records)
+        set: (path, data) => {
+          if (path[2] === 'mox1Ledger' && Object.getPrototypeOf(data) !== Object.prototype) {
+            throw new Error('Firestore rejects objects created in the iframe realm');
+          }
+          records.push({ path, data });
+        },
+        commit: async () => {
+          if (records[0]?.path[2] === 'mox1Ledger') {
+            await fetch(ledgerUrl(records[0].path[1]), { method: 'POST',
+              body: JSON.stringify(records.map(({ path, data }) => [path.at(-1), data])) });
+          } else (window.savedBatches ??= []).push(records);
+        }
       };
     }
   `

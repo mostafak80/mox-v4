@@ -20,12 +20,12 @@ import {
   syncAuditEntry, mergeTransactions, mergePresets, getLastSyncMeta,
   updateSyncMeta, onSyncStatusChange, getSyncStatus, SyncStatus,
   initNetworkMonitor, setPendingCount
-} from './cloud-sync.js';
+} from './cloud-sync.js?v=24';
 
 import {
   isMigrated, markMigrated, showMigrationDialog, closeMigrationDialog,
   showMigrationError, runMigration
-} from './migration.js';
+} from './migration.js?v=24';
 
 (() => {
   'use strict';
@@ -358,7 +358,7 @@ import {
     state=sanitizeState(snap.state);
     await saveState('restore-safety');
     _cloudSync(async()=>{
-      const { uploadFullState: upload } = await import('./cloud-sync.js');
+      const { uploadFullState: upload } = await import('./cloud-sync.js?v=24');
       await upload(state,()=>{});
     });
     renderAll();
@@ -456,7 +456,7 @@ import {
         mox1FrameObserver = new ResizeObserver(resizeMox1Frame);
         mox1FrameObserver.observe(workspace);
       };
-      frame.src = './mox1/index.html';
+      frame.src = './mox1/index.html?v=24';
     }
     resizeMox1Frame();
   }
@@ -2188,7 +2188,7 @@ import {
       await saveState('migrated-from-local-device');
 
       // Upload merged state to Firestore cloud
-      const { uploadFullState: upload } = await import('./cloud-sync.js');
+      const { uploadFullState: upload } = await import('./cloud-sync.js?v=24');
       await upload(state, () => {});
 
       // Mark migration complete
@@ -2397,7 +2397,7 @@ import {
     toast('جارٍ رفع وتحديث البيانات مع السحابة…','info',2000);
     try {
       await initCloudSync(user.uid);
-      const { uploadFullState: upload } = await import('./cloud-sync.js');
+      const { uploadFullState: upload } = await import('./cloud-sync.js?v=24');
       await upload(state, () => {});
       renderAccountTab();
       renderSyncStatus();
@@ -2443,7 +2443,7 @@ import {
       await saveState('restore-file');
       // Sync restored data to cloud.
       _cloudSync(async()=>{
-        const { uploadFullState: upload } = await import('./cloud-sync.js');
+        const { uploadFullState: upload } = await import('./cloud-sync.js?v=24');
         await upload(state,()=>{});
       });
       renderAll();
@@ -2460,7 +2460,7 @@ import {
     await saveState('clear-transactions');
     _cloudSync(async()=>{
       await syncClearAllTransactions();
-      const { uploadFullState: upload } = await import('./cloud-sync.js');
+      const { uploadFullState: upload } = await import('./cloud-sync.js?v=24');
       await upload(state,()=>{});
     });
     renderAll();toast('تم مسح العمليات ويمكن الرجوع لنسخة الأمان.');

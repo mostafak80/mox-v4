@@ -80,10 +80,10 @@ export function applyCloudRecords(state, records) {
   for (const record of records) {
     if (!validRevision(record?.revision) || typeof record.key !== 'string') continue;
     const { key, revision } = record;
-    const known = revisions[key];
+    const known = next.cloud.revisions[key];
     if (known) {
       const difference = compareRevision(revision, known);
-      if (difference < 0 || (difference === 0 && !(revision.at === 0 && pending[key]))) continue;
+      if (difference < 0 || (difference === 0 && !(revision.at === 0 && next.cloud.pending[key]))) continue;
     }
     if (key === SETTING_KEY) {
       const value = settings(record.settings);

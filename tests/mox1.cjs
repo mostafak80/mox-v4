@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { server, openPage } = require('./manual-offers.cjs');
+const mox1Document = page => page.frames().find(item => new URL(item.url()).pathname.endsWith('/mox1/index.html'));
 
 async function verifyEngine() {
   const { parseMessages, calculate, DEFAULT_SETTINGS, FALLBACK_RATES } = await import('../mox1/engine.js');
@@ -60,6 +61,8 @@ async function verifyCloudMerging() {
   local = acknowledgeCloudRecords(applyCloudRecords(local, [deletion]), [seed]);
   assert.equal(local.history.length, 1);
   assert.equal(Object.keys(local.cloud.pending).length, 1);
+  const fresh = seedCloudState({ history: [], settings }, settings);
+  assert.equal(applyCloudRecords(fresh, [restored, seed, deletion]).history[0].id, row.id);
 }
 
 async function verifyRatesHandler() {
@@ -234,7 +237,7 @@ async function run() {
     assert.match(await element('heroBalance').textContent(), /^134.85/);
     assert.match(await element('messages').inputValue(), /متجر تجريبي/);
 
-    await page.frames().find(item => item.url().endsWith('/mox1/index.html')).evaluate(() => {
+    await mox1Document(page).evaluate(() => {
       Storage.prototype.setItem = () => { throw new DOMException('Quota exhausted', 'QuotaExceededError'); };
     });
     const history = Array.from({ length: 2321 }, (_, index) => ({
@@ -274,7 +277,7 @@ async function run() {
     await other('historyMeta').filter({ hasText: '250 من 250' }).waitFor();
     assert.match(await other('historyBalance').textContent(), /^250.00/);
 
-    await otherDevice.frames().find(item => item.url().endsWith('/mox1/index.html')).evaluate(() => {
+    await mox1Document(otherDevice).evaluate(() => {
       Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
       window.dispatchEvent(new Event('offline'));
     });
@@ -284,7 +287,7 @@ async function run() {
     await other('manualSubmit').click();
     await other('historyMeta').filter({ hasText: '251 من 251' }).waitFor();
     assert.match(await element('historyMeta').textContent(), /250 من 250/);
-    await otherDevice.frames().find(item => item.url().endsWith('/mox1/index.html')).evaluate(() => {
+    await mox1Document(otherDevice).evaluate(() => {
       Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
       window.dispatchEvent(new Event('online'));
     });

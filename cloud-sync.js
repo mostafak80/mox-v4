@@ -20,10 +20,9 @@ import { getFirebaseDb } from './firebase.js';
 import { FIRESTORE_REALTIME, MIGRATION_BATCH_SIZE } from './firebase-config.js';
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  writeBatch, runTransaction, serverTimestamp, onSnapshot, query, orderBy, limit,
+  writeBatch, serverTimestamp, onSnapshot, query, orderBy, limit,
   Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { compareRevision } from './mox1/sync-state.js';
 
 // ============================================================
 // Sync Status
@@ -352,25 +351,17 @@ export function createMox1CloudBridge(uid) {
     async write(records) {
       if (!isCurrentUser()) throw new Error('mox 1 account changed');
       const refs = await Promise.all(records.map(async record => {
-        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(record.key));
+        // Each revision is immutable. Retried uploads have the same ID, while
+        // an older offline write cannot overwrite a newer edit or deletion.
+        const key = JSON.stringify([record.key, record.revision.at, record.revision.id]);
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
         const id = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
         return doc(collectionRef, id);
       }));
-      return runTransaction(database, async transaction => {
-        if (!isCurrentUser()) throw new Error('mox 1 account changed');
-        const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)));
-        const conflicts = [];
-        snapshots.forEach((snapshot, index) => {
-          const existing = snapshot.data();
-          const incoming = records[index];
-          if (existing?.revision && compareRevision(existing.revision, incoming.revision) >= 0) {
-            conflicts.push(existing);
-            return;
-          }
-          transaction.set(refs[index], incoming);
-        });
-        return conflicts;
-      });
+      if (!isCurrentUser()) throw new Error('mox 1 account changed');
+      const batch = writeBatch(database);
+      records.forEach((record, index) => batch.set(refs[index], _toFirestore(record)));
+      await batch.commit();
     }
   };
 }
