@@ -308,13 +308,22 @@ export async function uploadFullState(state, onProgress) {
  */
 export async function syncTransactionBatch(transactions, presets = []) {
   if (!_db || !_uid || !transactions.length) return;
+  const database = _db, userId = _uid;
+  const records = [
+    ...transactions.map(row => ({ ref: docRef(userId, 'transactions', row.id), row, merge: false })),
+    ...presets.map(row => ({ ref: docRef(userId, 'presets', row.id), row, merge: true }))
+  ];
   if (navigator.onLine) setSyncStatus(SyncStatus.SYNCING);
   try {
-    const batch = writeBatch(_db);
-    transactions.forEach(t => batch.set(docRef(_uid, 'transactions', t.id), _toFirestore(t)));
-    presets.forEach(p => batch.set(docRef(_uid, 'presets', p.id), _toFirestore(p), { merge: true }));
-    await batch.commit();
-    setSyncStatus(SyncStatus.ONLINE, 0);
+    for (let start = 0; start < records.length; start += 400) {
+      if (_uid !== userId || _db !== database) return;
+      const batch = writeBatch(database);
+      records.slice(start, start + 400).forEach(({ ref, row, merge }) => {
+        batch.set(ref, _toFirestore(row), { merge });
+      });
+      await batch.commit();
+    }
+    if (_uid === userId && _db === database) setSyncStatus(SyncStatus.ONLINE, 0);
   } catch (err) {
     console.error('[MOX Sync] syncTransactionBatch failed:', err);
     setSyncStatus(SyncStatus.ERROR, transactions.length);

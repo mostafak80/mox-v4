@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=21">
+  <link rel="stylesheet" href="./style.css?v=25">
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -69,85 +69,7 @@
       <div id="toastHost" class="toast-host" aria-live="polite"></div>
 
       <section id="view-today" class="view active">
-        <!-- Native Flagship Mobile Home View -->
-        <div id="mobileTodayView" class="mobile-today-view mobile-only">
-          <!-- Net Profit Hero -->
-          <div class="mob-hero-card">
-            <div class="mob-hero-head">
-              <span class="mob-hero-label">صافي ربح اليوم</span>
-              <span id="mobDateLabel" class="mob-hero-date">اليوم</span>
-            </div>
-            <div class="mob-hero-amount-row">
-              <span id="mobHeroProfit" class="mob-hero-val">0</span>
-              <span class="mob-currency">EGP</span>
-            </div>
-            <div id="mobHeroDelta" class="mob-hero-delta neutral">—</div>
-          </div>
-
-          <!-- 3 Core Metrics Strip -->
-          <div class="mob-metrics-strip">
-            <div class="mob-metric-cell mob-metric-income">
-              <span class="mob-metric-label">الدخل</span>
-              <strong id="mobIncomeVal">0</strong>
-              <small>EGP</small>
-            </div>
-            <div class="mob-metric-divider"></div>
-            <div class="mob-metric-cell mob-metric-cost">
-              <span class="mob-metric-label">المصروف</span>
-              <strong id="mobCostVal">0</strong>
-              <small>EGP</small>
-            </div>
-            <div class="mob-metric-divider"></div>
-            <div class="mob-metric-cell mob-metric-count">
-              <span class="mob-metric-label">العمليات</span>
-              <strong id="mobCountVal">0</strong>
-              <small>عملية</small>
-            </div>
-          </div>
-
-          <!-- Quick Actions Row -->
-          <div class="mob-actions-row">
-            <button id="mobActionAddBtn" type="button" class="mob-action-btn primary">
-              <span class="mob-action-icon">＋</span>
-              <span>عملية</span>
-            </button>
-            <button id="mobActionWalletBtn" type="button" class="mob-action-btn">
-              <span class="mob-action-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="5" rx="3"/><path d="M16 12h.01"/><path d="M2 10h20"/></svg>
-              </span>
-              <span>كاش</span>
-            </button>
-            <button id="mobActionAmountBtn" type="button" class="mob-action-btn">
-              <span class="mob-action-icon">⚡</span>
-              <span>مبلغ فقط</span>
-            </button>
-            <button id="mobActionExpenseBtn" type="button" class="mob-action-btn">
-              <span class="mob-action-icon">↘</span>
-              <span>مصروف</span>
-            </button>
-          </div>
-
-          <!-- Unclassified Alert Banner if any -->
-          <div id="mobUnclassifiedBanner" class="mob-unclassified-banner hidden">
-            <div class="mob-unclass-info">
-              <span class="mob-unclass-badge">!</span>
-              <div>
-                <b id="mobUnclassText">معاملات واردة تحتاج تصنيف</b>
-                <small>اضغط لمراجعتها وتحديد الخدمة</small>
-              </div>
-            </div>
-            <button id="mobUnclassActionBtn" type="button" class="mob-unclass-btn">مراجعة</button>
-          </div>
-
-          <!-- Recent Operations Header & Native List -->
-          <div class="mob-section-head">
-            <h3>آخر العمليات</h3>
-            <button id="mobViewAllHistoryBtn" type="button" class="mob-text-link">عرض السجل ←</button>
-          </div>
-          <div id="mobRecentList" class="mob-tx-list"></div>
-        </div>
-
-        <div class="desktop-only">
+        <div class="dashboard-workspace">
           <div class="hero-panel glass">
             <div class="hero-copy">
               <span class="hero-kicker">نظرة سريعة</span>
@@ -177,7 +99,7 @@
 
           <div class="dashboard-grid lower-grid">
             <article class="panel glass span-2">
-              <div class="panel-head"><div><span class="panel-kicker">الأحدث</span><h3>آخر العمليات</h3></div><button class="text-btn" data-go="history">عرض الكل ←</button></div>
+              <div class="panel-head"><div><span class="panel-kicker">الأحدث</span><h3>آخر العمليات</h3></div><button class="text-btn" data-go="history">عرض السجل</button></div>
               <div id="recentTransactions" class="activity-list"></div>
             </article>
             <article class="panel glass">
@@ -185,6 +107,8 @@
               <div class="shortcut-grid">
                 <button class="shortcut" data-go="add"><span>⚡</span><b>إضافة سريعة</b><small>اختار عرض واحفظ</small></button>
                 <button class="shortcut" data-action="wallet-import"><span>▣</span><b>رسائل المحفظة</b><small>لصق وتحليل تلقائي</small></button>
+                <button class="shortcut" type="button" data-cashier-open="amount"><span>＋</span><b>مبلغ فقط</b><small>التصنيف لاحقًا من السجل</small></button>
+                <button class="shortcut" type="button" id="dashboardExpenseBtn"><span>↘</span><b>مصروف يومي</b><small>تسجيل تكلفة إضافية</small></button>
                 <button class="shortcut" data-go="reports"><span>↗</span><b>تصدير Excel</b><small>فترة أو شهر كامل</small></button>
                 <button class="shortcut" data-action="backup"><span>⌑</span><b>نسخة احتياطية</b><small>JSON كامل وآمن</small></button>
               </div>
@@ -198,7 +122,7 @@
             <div id="unclassifiedList" class="unclassified-list"></div>
           </div>
 
-          <section class="smart-center" aria-label="مركز MOX الذكي">
+          <section id="dashboardSmart" class="smart-center" aria-label="مركز MOX الذكي">
             <div class="smart-center-head">
               <div>
                 <span class="smart-ai-badge"><i></i> MOX Smart</span>
@@ -233,24 +157,21 @@
       </section>
 
       <section id="view-add" class="view">
-        <div class="desktop-only">
-          <header class="cashier-workspace glass">
-            <div>
-              <h2>تسجيل العمليات</h2>
-              <p>اختار عرض جاهز، سجّل عملية يدويًا، أو استورد رسائل المحفظة.</p>
-            </div>
-            <nav aria-label="طرق تسجيل العمليات">
-              <a class="btn btn-secondary" href="#desktopCashierCart">السلة</a>
-              <button id="openManualEntryBtn" class="btn btn-primary" type="button">إضافة يدوية</button>
-              <a class="btn btn-secondary" href="#walletImportPanel">المحفظة</a>
-            </nav>
-          </header>
+        <header class="cashier-workspace glass">
+          <div><h2>نظام الكاشير المتكامل</h2><p>العروض والسلة والتسجيل اليدوي في مكان واحد.</p></div>
+          <button id="cashierShowCart" class="btn btn-secondary" type="button">عرض السلة <span id="cashierCartBadge"></span></button>
+        </header>
+        <nav class="workspace-tabs" role="tablist" aria-label="طرق تسجيل العمليات">
+          <button id="cashierTabCart" type="button" role="tab" aria-selected="true" aria-controls="cashierPaneCart" data-cashier-tab="cart">الكاشير والسلة</button>
+          <button id="openManualEntryBtn" type="button" role="tab" aria-selected="false" aria-controls="cashierPaneManual" data-cashier-tab="manual" tabindex="-1">يدوي</button>
+          <button id="cashierTabWallet" type="button" role="tab" aria-selected="false" aria-controls="cashierPaneWallet" data-cashier-tab="wallet" tabindex="-1">المحفظة</button>
+          <button id="cashierTabAmount" type="button" role="tab" aria-selected="false" aria-controls="cashierPaneAmount" data-cashier-tab="amount" tabindex="-1">مبلغ فقط</button>
+        </nav>
+        <div id="cashierPaneCart" role="tabpanel" aria-labelledby="cashierTabCart">
           <div class="two-col-layout cashier-layout">
-            <article id="desktopCashierCart" class="panel glass cashier-panel">
+            <article id="desktopCashierCart" class="panel glass cashier-panel" tabindex="-1">
               <div class="panel-head"><div><h3>سلة العمليات</h3><p>عدّل الكمية والسعر لكل عرض قبل الحفظ.</p></div></div>
               <div class="form-stack">
-                <label class="field"><span>بحث سريع وإضافة للسلة</span><div class="search-control"><span>⌕</span><input id="quickPresetSearch" class="control" placeholder="مثال: ببجي 120 أو Netflix" autocomplete="off"></div></label>
-                <div id="presetDropdown" class="preset-dropdown hidden"></div>
                 <div class="quick-cart-panel">
                   <div class="cart-head"><span id="cartSummary" role="status" aria-live="polite">0 شحنة · 0 عرض</span><button id="clearQuickCart" type="button" class="text-btn" disabled>تفريغ السلة</button></div>
                   <div id="quickCart" class="quick-cart" role="list" aria-label="العروض المختارة"></div>
@@ -272,35 +193,45 @@
               </div>
             </article>
 
-            <article class="panel glass">
-              <div class="panel-head"><div><span class="panel-kicker">آخر استخدام</span><h3>العروض السريعة</h3><p>اضغط على أي عرض لإضافته للسلة. كل ضغطة إضافية تزود شحنة.</p></div><div class="panel-actions"><button id="bulkPresetModeBtn" type="button" class="btn btn-secondary btn-sm">تحديد متعدد</button><button class="text-btn" data-go="settings" data-settings-tab="presets">إدارة العروض</button></div></div>
-              <div class="quick-preset-filter-row">
-                <div class="field quick-service-filter">
-                  <span>الخدمة</span>
-                  <input id="quickPresetServiceFilter" type="hidden" value="">
-                  <button id="quickServicePickerBtn" type="button" class="quick-service-picker glass" aria-haspopup="listbox" aria-expanded="false">
-                    <span class="picker-copy">
-                      <small>فلتر الخدمة</small>
-                      <strong id="quickServicePickerLabel">كل الخدمات</strong>
-                    </span>
-                    <span class="picker-badges">
-                      <i id="quickServicePickerCount" class="picker-count">0</i>
-                      <i class="picker-arrow">⌄</i>
-                    </span>
-                    <span class="picker-glow" aria-hidden="true"></span>
-                  </button>
-                  <div id="quickServiceMenu" class="quick-service-menu hidden" role="listbox" aria-label="اختيار الخدمة"></div>
-                </div>
-                <div id="quickPresetFilterMeta" class="quick-preset-filter-meta"></div>
+            <article class="panel glass cashier-offers">
+              <div class="panel-head">
+                <div><h3>العروض الجاهزة</h3><p id="quickPresetFilterMeta" role="status"></p></div>
+                <button class="text-btn" type="button" data-go="settings" data-settings-tab="presets">إدارة العروض</button>
               </div>
-              <div id="recentPresets" class="recent-presets"></div>
+              <div class="cashier-search">
+                <label class="field"><span>بحث سريع وإضافة للسلة</span><div class="search-control"><span>⌕</span><input id="quickPresetSearch" class="control" placeholder="مثال: ببجي 120 أو Netflix" autocomplete="off"></div></label>
+                <div id="presetDropdown" class="preset-dropdown hidden"></div>
+              </div>
+              <div class="cashier-service-picker" aria-label="التنقل بين الخدمات">
+                <div id="cashierServiceChips" class="cashier-service-chips" role="group" aria-label="فلترة حسب الخدمة"></div>
+                <div class="cashier-service-arrows">
+                  <button id="cashierServiceStart" type="button" class="icon-btn" dir="ltr" aria-label="الخدمات ناحية اليمين" disabled>›</button>
+                  <button id="cashierServiceEnd" type="button" class="icon-btn" dir="ltr" aria-label="الخدمات ناحية الشمال" disabled>‹</button>
+                </div>
+              </div>
+              <div class="cashier-offer-tools">
+                <select id="cashierSort" class="control" aria-label="ترتيب العروض">
+                  <option value="natural-asc">الأصغر أولًا</option><option value="natural-desc">الأكبر أولًا</option>
+                  <option value="custom">الترتيب المخصص</option><option value="usage">الأكثر استخدامًا</option>
+                  <option value="recent">آخر استخدام</option><option value="price-asc">السعر الأقل</option>
+                  <option value="price-desc">السعر الأعلى</option><option value="alpha">أبجديًا</option>
+                </select>
+                <button id="cashierFavoriteFilter" type="button" class="btn btn-ghost" aria-pressed="false">المفضلة</button>
+                <button id="bulkPresetModeBtn" type="button" class="btn btn-secondary" aria-pressed="false">تحديد متعدد</button>
+              </div>
               <div id="bulkPresetBar" class="bulk-preset-bar hidden"></div>
+              <div id="recentPresets" class="recent-presets"></div>
             </article>
           </div>
-
+          <div id="cashierFloatCart" class="cashier-float-cart hidden">
+            <div><strong id="cashierFloatCount"></strong><small id="cashierFloatProfit"></small></div>
+            <button id="cashierFloatReview" type="button" class="btn btn-secondary">عرض السلة</button>
+            <button id="cashierFloatSave" type="button" class="btn btn-primary">حفظ</button>
+          </div>
+        </div>
+        <div id="cashierPaneManual" role="tabpanel" aria-labelledby="openManualEntryBtn" class="hidden">
           <article class="panel glass manual-panel">
-            <details id="desktopManualEntry">
-              <summary><span>إضافة عملية يدويًا</span><small>سجّل العملية واحفظ العرض لاستخدامه مرة تانية</small></summary>
+              <div class="panel-head"><div><h3>إضافة عملية يدويًا</h3><p>سجّل العملية واحفظ العرض لاستخدامه مرة تانية.</p></div></div>
               <form id="manualForm" class="manual-entry">
                 <div class="manual-entry-fields">
                   <div class="manual-entry-row">
@@ -330,300 +261,65 @@
                   <button id="saveManualBtn" type="submit" class="btn btn-primary btn-block">حفظ العملية والعرض</button>
                 </div>
               </form>
-            </details>
           </article>
-
+        </div>
+        <div id="cashierPaneWallet" role="tabpanel" aria-labelledby="cashierTabWallet" class="hidden">
           <article id="walletImportPanel" class="panel glass wallet-panel">
             <div class="panel-head"><div><span class="panel-kicker">Vodafone Cash</span><h3>استيراد رسائل المحفظة</h3><p>الصق الرسائل العربية أو الإنجليزية؛ هنستخرج المبلغ والتاريخ والمرجع ونقترح أقرب عرض.</p></div><div class="panel-actions"><button id="pasteWalletBtn" class="btn btn-secondary">لصق تلقائي</button><button id="analyzeWalletBtn" class="btn btn-primary">تحليل</button></div></div>
-            <textarea id="walletMessages" class="control textarea" placeholder="الصق رسائل المحفظة هنا..."></textarea>
+            <textarea aria-label="نص رسائل المحفظة" id="walletMessages" class="control textarea" placeholder="الصق رسائل المحفظة هنا..."></textarea>
             <div id="walletImportStats" class="import-stats hidden"></div>
             <div id="walletPreviewWrap" class="table-card hidden"><div class="table-scroll"><table><thead><tr><th>التاريخ</th><th>المرسل</th><th>المبلغ</th><th>العرض المقترح</th><th>المصروف</th><th>الربح</th><th>الحالة</th></tr></thead><tbody id="walletPreviewBody"></tbody></table></div><div class="table-footer"><button id="importWalletRowsBtn" class="btn btn-primary">إضافة العمليات الجديدة</button></div></div>
           </article>
         </div>
-
-        <!-- Native Flagship Mobile Add View (Full Cashier & Input Suite) -->
-        <div id="mobileAddView" class="mobile-add-view mobile-only">
-          <!-- Top Header -->
-          <div class="mob-add-header">
-            <div class="mob-add-title-group">
-              <span class="mob-badge-tag">● نظام الكاشير المتكامل</span>
-              <h2>تسجيل العمليات</h2>
-            </div>
-            <button id="mobAddOpenCartTopBtn" type="button" class="mob-cart-pill-btn" aria-label="عرض سلة العمليات">
-              <span class="mob-cart-icon">🛒</span>
-              <span class="mob-cart-pill-text">السلة</span>
-              <span id="mobCartTopCountBadge" class="mob-cart-count-badge hidden">0</span>
-            </button>
-          </div>
-
-          <!-- 4 Segmented Mode Tabs -->
-          <div class="mob-segment-tabs" role="tablist">
-            <button class="mob-seg-tab active" data-mob-input-tab="cart" type="button" role="tab" aria-selected="true">
-              <span>🛒</span><b>الكاشير والسلة</b>
-            </button>
-            <button class="mob-seg-tab" data-mob-input-tab="manual" type="button" role="tab" aria-selected="false">
-              <span>✍️</span><b>يدوي</b>
-            </button>
-            <button class="mob-seg-tab" data-mob-input-tab="wallet" type="button" role="tab" aria-selected="false">
-              <span>📲</span><b>المحفظة</b>
-            </button>
-            <button class="mob-seg-tab" data-mob-input-tab="amount" type="button" role="tab" aria-selected="false">
-              <span>⚡</span><b>مبلغ فقط</b>
-            </button>
-          </div>
-
-          <!-- =================== TAB 1: CASHIER & CART =================== -->
-          <div id="mobPaneCart" class="mob-input-pane active">
-            <!-- Search & Autocomplete -->
-            <div class="mob-search-input-wrap">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              <input id="mobCartPresetSearch" class="mob-search-input" type="search" placeholder="ابحث عن باقة أو عرض (ببجي، نتفلكس، فودافون...)" autocomplete="off">
-              <button id="mobCartSearchClear" class="mob-search-clear-btn hidden" type="button">✕</button>
-            </div>
-            <div id="mobCartPresetDropdown" class="mob-preset-dropdown hidden"></div>
-
-            <!-- Service Category Horizontal Chips -->
-            <div id="mobCartServiceChips" class="mob-services-chip-scroll"></div>
-
-            <!-- Meta & Tools Row -->
-            <div class="mob-cart-tools-row">
-              <div id="mobCartFilterMeta" class="mob-cart-meta-text">0 عرض</div>
-              <div class="mob-cart-tool-btns">
-                <select id="mobCartSortSelect" class="mob-quick-sort-select" aria-label="ترتيب العروض">
-                  <option value="natural-asc">تصاعدي (60، 120...)</option>
-                  <option value="natural-desc">تنازلي (1800، 660...)</option>
-                  <option value="custom">تعديل حر (مخصص)</option>
-                  <option value="usage">الأكثر مبيعًا</option>
-                  <option value="recent">آخر استخدام</option>
-                  <option value="price-asc">الأقل سعرًا</option>
-                  <option value="price-desc">الأعلى سعرًا</option>
-                  <option value="alpha">أبجديًا (أ-ي)</option>
-                </select>
-                <button id="mobCartBulkModeBtn" type="button" class="btn btn-secondary btn-sm">تحديد متعدد</button>
-                <button id="mobCartManageBtn" type="button" class="mob-text-link">إدارة العروض</button>
+        <div id="cashierPaneAmount" role="tabpanel" aria-labelledby="cashierTabAmount" class="hidden">
+          <article class="panel glass quick-amount-panel">
+            <div class="panel-head"><div><h3>تسجيل مبلغ فقط</h3><p>سجّل المبلغ دلوقتي، وحدد الخدمة والتكلفة من السجل وقت ما يناسبك.</p></div></div>
+            <form id="cashierAmountForm" class="form-stack">
+              <div class="manual-entry-row">
+                <label class="field"><span>المبلغ المستلم (ج.م)</span><input id="amountOnlyInput" class="control ltr" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
+                <label class="field"><span>التاريخ</span><input id="amountOnlyDate" class="control" type="date" required></label>
               </div>
-            </div>
-
-            <!-- Bulk Selection Floating Bar on Mobile -->
-            <div id="mobCartBulkBar" class="mob-bulk-bar hidden">
-              <div id="mobCartBulkSummary" class="mob-bulk-summary">0 محدد</div>
-              <div class="mob-bulk-actions">
-                <button id="mobClearBulkBtn" type="button" class="btn btn-ghost btn-sm">إلغاء</button>
-                <button id="mobAddBulkBtn" type="button" class="btn btn-primary btn-sm">＋ إضافة للسلة</button>
-              </div>
-            </div>
-
-            <!-- Presets Grid -->
-            <div id="mobCartPresetsGrid" class="mob-presets-grid"></div>
-
-            <!-- Floating Sticky Cart Summary Bar at Bottom (appears when items in cart) -->
-            <div id="mobFloatingCartBar" class="mob-floating-cart-bar">
-              <div class="mob-floating-cart-info" id="mobFloatingCartTrigger">
-                <div class="mob-floating-cart-icon-wrap">
-                  <span>🛒</span>
-                  <span id="mobFloatingCartBadge" class="mob-floating-badge">0</span>
-                </div>
-                <div class="mob-floating-cart-text">
-                  <strong id="mobFloatingCartCount">0 شحنة في السلة</strong>
-                  <small id="mobFloatingCartProfit">الربح المتوقع: 0 EGP</small>
-                </div>
-              </div>
-              <div class="mob-floating-cart-actions">
-                <button id="mobOpenCartSheetBtn" type="button" class="btn btn-secondary btn-sm">عرض السلة</button>
-                <button id="mobQuickSaveCartBtn" type="button" class="btn btn-primary btn-sm" disabled>حفظ العمليات</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- =================== TAB 2: ADVANCED MANUAL =================== -->
-          <div id="mobPaneManual" class="mob-input-pane hidden">
-            <div class="mob-manual-card glass">
-              <div class="mob-pane-head">
-                <h3>إضافة عملية يدويًا</h3>
-                <p>سجّل العملية واحفظ العرض لاستخدامه مرة تانية.</p>
-              </div>
-
-              <form id="mobManualForm" class="mob-manual-grid manual-entry">
-                <label class="mob-field">
-                  <span>المنتج / الخدمة</span>
-                  <input id="mobManualItem" class="control" placeholder="مثال: PUBG Mobile" list="manualServicesList" autocomplete="off" required>
-                </label>
-
-                <label class="mob-field">
-                  <span>العرض / الباقة</span>
-                  <input id="mobManualOffer" class="control" placeholder="مثال: 120 شدة" autocomplete="off" required>
-                </label>
-                <div id="mobManualSuggestions" class="manual-suggestions hidden" role="group" aria-label="عروض مطابقة من المكتبة"></div>
-
-                <div class="mob-form-row-2">
-                  <label class="mob-field">
-                    <span>الداخل / واحدة (ج.م)</span>
-                    <input id="mobManualPaid" class="control ltr" type="number" step="0.01" min="0" placeholder="0.00" inputmode="decimal" required>
-                  </label>
-                  <label class="mob-field">
-                    <span>المصروف / واحدة (ج.م)</span>
-                    <input id="mobManualCost" class="control ltr" type="number" step="0.01" min="0" placeholder="0.00" inputmode="decimal" required>
-                  </label>
-                </div>
-
-                <div class="mob-form-row-2">
-                  <label class="mob-field">
-                    <span>التاريخ</span>
-                    <input id="mobManualDate" class="control ltr" type="date" required>
-                  </label>
-                  <label class="mob-field">
-                    <span>الكمية</span>
-                    <input id="mobManualQty" class="control ltr" type="number" min="1" value="1" inputmode="numeric" required>
-                  </label>
-                </div>
-
-                <label class="mob-field">
-                  <span>ملاحظة (اختياري)</span>
-                  <input id="mobManualNote" class="control" placeholder="اسم العميل أو تفاصيل إضافية...">
-                </label>
-
-                <div class="manual-totals" aria-label="إجماليات العملية بالجنيه المصري">
-                  <div><span>الداخل</span><b id="mobManualIncome">—</b></div>
-                  <div><span>المصروف</span><b id="mobManualExpense">—</b></div>
-                  <div class="manual-total-profit"><span>الربح</span><b id="mobManualProfit">—</b><small id="mobManualMargin" class="hidden"></small></div>
-                </div>
-                <div class="manual-library">
-                  <label class="manual-save-option"><input id="mobManualSavePreset" type="checkbox" checked aria-describedby="mobManualPresetStatus"><span>احفظ العرض في العروض الجاهزة</span></label>
-                  <p id="mobManualPresetStatus" class="manual-preset-status" role="status"></p>
-                  <label id="mobManualUpdateOption" class="manual-save-option manual-update-option hidden"><input id="mobManualUpdatePreset" type="checkbox"><span>اعتمد السعر والمصروف الجديدين للعرض الجاهز</span></label>
-                </div>
-                <button id="mobSaveManualBtn" type="submit" class="btn btn-primary btn-block btn-lg mob-save-btn">حفظ العملية والعرض</button>
-              </form>
-            </div>
-          </div>
-
-          <!-- =================== TAB 3: WALLET IMPORT =================== -->
-          <div id="mobPaneWallet" class="mob-input-pane hidden">
-            <div class="mob-wallet-card glass">
-              <div class="mob-pane-head">
-                <span class="mob-hero-label">تحليل تلقائي للمحافظ</span>
-                <h3>استيراد رسائل كاش</h3>
-                <p>الصق رسائل فودافون كاش، اتصالات كاش، أو أورنج كاش؛ هنستخرج المبالغ والتاريخ ونقترح العرض والربح تلقائيًا.</p>
-              </div>
-
-              <div class="mob-wallet-actions-bar">
-                <button id="mobPasteWalletBtn" type="button" class="btn btn-secondary">
-                  <span>📋 لصق من الحافظة</span>
-                </button>
-                <button id="mobAnalyzeWalletBtn" type="button" class="btn btn-primary">
-                  <span>⚡ تحليل الرسائل</span>
-                </button>
-              </div>
-
-              <textarea id="mobWalletMessages" class="control textarea mob-wallet-textarea" placeholder="الصق رسائل المحفظة هنا (عربي أو إنجليزي)..." rows="4"></textarea>
-
-              <div id="mobWalletStats" class="mob-wallet-stats hidden"></div>
-
-              <div id="mobWalletPreviewWrap" class="mob-wallet-preview-wrap hidden">
-                <div class="mob-section-head">
-                  <h4>العمليات المستخرجة</h4>
-                  <span id="mobWalletItemsCount" class="mob-count-chip">0 عملية</span>
-                </div>
-                <div id="mobWalletPreviewList" class="mob-wallet-cards-list"></div>
-                <button id="mobImportWalletRowsBtn" type="button" class="btn btn-primary btn-block btn-lg mob-save-btn">
-                  <span>✓ إضافة العمليات الجديدة إلى السجل</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- =================== TAB 4: AMOUNT ONLY =================== -->
-          <div id="mobPaneAmount" class="mob-input-pane hidden">
-            <div class="mob-amount-card glass">
-              <div class="mob-pane-head">
-                <span class="mob-hero-label">تسجيل فوري بدون تعطيل</span>
-                <h3>تسجيل مبلغ فقط</h3>
-                <p>سجّل الكاش المستلم فورًا بضغطة زر، وصنّف الخدمة في أي وقت لاحق من السجل.</p>
-              </div>
-
-              <div class="mob-amount-input-box">
-                <span class="mob-amount-currency">EGP</span>
-                <input id="mobAmountOnlyInput" class="mob-huge-amount-input" type="number" step="any" placeholder="0" inputmode="decimal">
-              </div>
-
-              <div class="mob-field-stack">
-                <label class="mob-field">
-                  <span>ملاحظة سريعة (اختياري)</span>
-                  <input id="mobAmountOnlyNote" class="control" placeholder="اسم العميل أو رقم العملية...">
-                </label>
-              </div>
-
-              <button id="mobSaveAmountOnlyBtn" type="button" class="btn btn-primary btn-block btn-lg mob-save-btn">
-                <span>سجل وحدد الخدمة لاحقًا</span>
-              </button>
-            </div>
-          </div>
+              <label class="field"><span>ملاحظة <em>اختياري</em></span><input id="amountOnlyNote" class="control" placeholder="اسم العميل أو مرجع العملية"></label>
+              <button id="saveAmountOnlyBtn" type="submit" class="btn btn-primary btn-block">حفظ المبلغ</button>
+            </form>
+          </article>
         </div>
       </section>
 
       <section id="view-history" class="view">
-        <!-- Native Flagship Mobile History View -->
-        <div id="mobileHistoryView" class="mobile-history-view mobile-only">
-          <!-- Mobile History Search & Filter Bar -->
-          <div class="mob-history-bar">
-            <div class="mob-search-input-wrap">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              <input id="mobHistorySearch" class="mob-search-input" type="search" placeholder="ابحث في السجل..." autocomplete="off">
-              <button id="mobHistorySearchClear" class="mob-search-clear-btn hidden" type="button">✕</button>
-            </div>
-            <button id="mobHistoryFilterBtn" type="button" class="mob-filter-trigger">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-              <span>فلترة</span>
-              <span id="mobActiveFilterBadge" class="mob-filter-count hidden">0</span>
-            </button>
-          </div>
-
-          <!-- Quick Range Filter Chips -->
-          <div class="mob-history-chips">
-            <button class="mob-chip active" data-mob-range="today">اليوم</button>
-            <button class="mob-chip" data-mob-range="yesterday">أمس</button>
-            <button class="mob-chip" data-mob-range="7d">7 أيام</button>
-            <button class="mob-chip" data-mob-range="month">الشهر</button>
-            <button class="mob-chip" data-mob-range="all">الكل</button>
-          </div>
-
-          <!-- Mobile History Summary Line -->
-          <div class="mob-history-summary">
-            <span id="mobHistoryCountText">0 عملية</span>
-            <span id="mobHistorySummaryText">صافي الأرباح: 0 EGP</span>
-          </div>
-
-          <!-- Native Mobile Transaction Table (2 Rows Per Item) -->
-          <div class="mob-history-table-card">
-            <div id="mobTableHeader" class="mob-table-header">
-              <span class="mob-th-item">العملية / التفاصيل</span>
-              <span class="mob-th-amount">المدفوع / صافي الربح</span>
-            </div>
-            <div id="mobTxList" class="mob-tx-table"></div>
-          </div>
-
-          <!-- Empty State -->
-          <div id="mobNoHistoryState" class="mob-empty-state hidden">
-            <span class="mob-empty-icon">📋</span>
-            <p>لا توجد عمليات في هذه الفترة</p>
-          </div>
-        </div>
-
-        <div class="desktop-only">
           <article class="panel glass history-panel">
             <div class="panel-head stack-mobile">
-              <div><span class="panel-kicker">كل العمليات</span><h3>سجل العمليات</h3><p>حدد عملية أو مجموعة عمليات وعدّل تاريخهم كلهم مرة واحدة بأمان.</p></div>
+              <div><h3>سجل العمليات</h3><p>افتح تفاصيل العملية للتعديل، أو حدّد مجموعة لتغيير تاريخها.</p></div>
               <div class="panel-actions">
-                <label class="switch"><input id="showArchived" type="checkbox"><span></span><b>إظهار المؤرشف</b></label>
                 <button id="historySelectModeBtn" type="button" class="btn btn-secondary">☑ تحديد</button>
                 <button id="historyExportBtn" class="btn btn-secondary">Excel</button>
               </div>
             </div>
-            <div class="filters-row">
-              <div class="search-control flex-2"><span>⌕</span><input id="historySearch" class="control" placeholder="بحث بالمنتج أو العرض أو الملاحظة"></div>
-              <input id="historyFrom" class="control" type="date"><input id="historyTo" class="control" type="date">
-              <button class="btn btn-secondary range-btn" data-range="today">اليوم</button><button class="btn btn-secondary range-btn" data-range="month">الشهر</button><button class="btn btn-ghost range-btn" data-range="all">الكل</button>
+            <div class="history-search-row">
+              <div class="search-control"><span aria-hidden="true">⌕</span><input id="historySearch" type="search" class="control" aria-label="بحث في السجل" placeholder="ابحث بالخدمة أو العرض أو الملاحظة"></div>
+              <select id="historySortSelect" class="control" aria-label="ترتيب السجل">
+                <option value="date:desc">الأحدث أولًا</option><option value="date:asc">الأقدم أولًا</option>
+                <option value="profit:desc">الأعلى ربحًا</option><option value="paid:desc">الأعلى مبلغًا</option><option value="item:asc">حسب الخدمة</option>
+              </select>
             </div>
+            <div class="history-ranges" aria-label="فترة السجل">
+              <button type="button" class="btn btn-ghost range-btn" data-range="today">اليوم</button>
+              <button type="button" class="btn btn-ghost range-btn" data-range="yesterday">أمس</button>
+              <button type="button" class="btn btn-ghost range-btn" data-range="7d">آخر ٧ أيام</button>
+              <button type="button" class="btn btn-ghost range-btn" data-range="month">الشهر</button>
+              <button type="button" class="btn btn-ghost range-btn active" data-range="all" aria-pressed="true">الكل</button>
+            </div>
+            <details class="history-filters">
+              <summary>فلاتر إضافية <span id="historyFilterCount"></span></summary>
+              <div class="history-filter-fields">
+                <label class="field"><span>من تاريخ</span><input id="historyFrom" class="control" type="date"></label>
+                <label class="field"><span>إلى تاريخ</span><input id="historyTo" class="control" type="date"></label>
+                <label class="field"><span>الخدمة</span><select id="historyService" class="control"><option value="">كل الخدمات</option></select></label>
+                <label class="field"><span>التصنيف</span><select id="historyClassification" class="control"><option value="">الكل</option><option value="unclassified">تحتاج تصنيف</option><option value="classified">مصنّفة</option></select></label>
+                <label class="switch"><input id="showArchived" type="checkbox"><span></span><b>إظهار المؤرشف</b></label>
+                <button id="historyResetFilters" type="button" class="btn btn-ghost">إعادة ضبط</button>
+              </div>
+            </details>
 
             <div id="historyBulkBar" class="history-bulk-bar hidden">
               <div class="history-bulk-summary">
@@ -631,23 +327,25 @@
                 <div><b id="historyBulkCount">0 عملية محددة</b><small id="historyBulkHint">حدد العمليات التي تريد تعديل تاريخها.</small></div>
               </div>
               <div class="history-bulk-actions">
+                <button id="historySelectVisibleBtn" type="button" class="mini-btn">تحديد الصفحة</button>
                 <button id="historySelectFilteredBtn" type="button" class="mini-btn">تحديد نتائج الفلتر</button>
                 <button id="historySelectAllBtn" type="button" class="mini-btn">تحديد كل السجل</button>
                 <label class="history-bulk-date"><span>التاريخ الجديد</span><input id="historyBulkDate" class="control ltr" type="date"></label>
+                <div class="history-date-shortcuts" aria-label="اختيار التاريخ الجديد"><button type="button" class="mini-btn" data-move-date="today">اليوم</button><button type="button" class="mini-btn" data-move-date="yesterday">أمس</button></div>
                 <button id="historyApplyDateBtn" type="button" class="btn btn-primary">نقل للتاريخ</button>
                 <button id="historyClearSelectionBtn" type="button" class="btn btn-ghost">إلغاء التحديد</button>
               </div>
             </div>
 
             <div class="table-card">
-              <div class="table-scroll"><table id="historyTable"><thead><tr><th class="history-select-col"><input id="historySelectPageCheckbox" class="history-check" type="checkbox" aria-label="تحديد كل العمليات في الصفحة"></th><th data-sort="date">التاريخ</th><th data-sort="item">المنتج / الخدمة</th><th data-sort="offer">العرض</th><th data-sort="quantity">الكمية</th><th data-sort="paid">الداخل / واحدة</th><th data-sort="deducted">مصروف / واحدة</th><th data-sort="profit">ربح الإجمالي</th><th data-sort="note">ملاحظة</th><th>إجراء</th></tr></thead><tbody id="historyBody"></tbody></table></div>
+              <div class="table-scroll"><table id="historyTable" aria-label="سجل العمليات"><thead><tr><th class="history-select-col"><input id="historySelectPageCheckbox" class="history-check" type="checkbox" aria-label="تحديد كل العمليات في الصفحة"></th><th data-sort="date">التاريخ</th><th data-sort="item">المنتج / الخدمة</th><th data-sort="offer">العرض</th><th data-sort="quantity">الكمية</th><th data-sort="paid">الداخل / واحدة</th><th data-sort="deducted">مصروف / واحدة</th><th data-sort="profit">ربح الإجمالي</th><th data-sort="note">ملاحظة</th><th>إجراء</th></tr></thead><tbody id="historyBody"></tbody></table></div>
               <div class="table-footer history-footer">
                 <div class="history-footer-stats"><span id="historyCount">0 عملية</span><div id="historyTotals"></div></div>
                 <div id="historyPagination" class="history-pagination"></div>
               </div>
             </div>
           </article>
-        </div>
+        <button id="historySelectionJump" class="btn btn-primary history-selection-jump hidden" type="button"></button>
       </section>
 
       <section id="view-reports" class="view">
@@ -777,282 +475,12 @@
   <!-- ============================================================
        Mobile Bottom Sheets
        ============================================================ -->
-  <!-- 0. Interactive Mobile Cart Drawer Bottom Sheet -->
-  <div id="sheetMobileCart" class="mob-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetMobileCartTitle">
-    <div class="mob-sheet-panel mob-cart-drawer-panel">
-      <div class="mob-sheet-handle"></div>
-      <div class="mob-sheet-head">
-        <div class="mob-sheet-title-group">
-          <span class="mob-sheet-kicker">سلة الكاشير</span>
-          <h3 id="sheetMobileCartTitle">سلة العمليات</h3>
-        </div>
-        <div class="mob-sheet-head-actions">
-          <button id="mobClearCartSheetBtn" type="button" class="mob-text-link danger">تفريغ</button>
-          <button type="button" class="mob-sheet-close-btn" data-sheet-close="sheetMobileCart" aria-label="إغلاق">✕</button>
-        </div>
-      </div>
-
-      <div class="mob-sheet-body">
-        <div class="mob-cart-summary-pill" id="mobSheetCartSummary">0 شحنة · 0 عرض</div>
-
-        <!-- Scrollable Cart Items List -->
-        <div id="mobCartItemsList" class="mob-cart-items-list" role="list"></div>
-
-        <!-- Batch Details: Date & Batch Note -->
-        <div class="mob-cart-batch-box">
-          <label class="mob-field">
-            <span>تاريخ كل الشحنات</span>
-            <input id="mobCartBatchDate" class="control ltr" type="date">
-          </label>
-          <label class="mob-field">
-            <span>ملاحظة للدفعة (اختياري)</span>
-            <input id="mobCartBatchNote" class="control" placeholder="تُضاف لكل شحنة في السلة...">
-          </label>
-        </div>
-
-        <!-- Totals Card -->
-        <div class="mob-cart-totals-card">
-          <div class="mob-cart-total-cell">
-            <span>إجمالي الداخل</span>
-            <strong id="mobCartIncomePreview">0.00</strong>
-            <small>EGP</small>
-          </div>
-          <div class="mob-cart-total-cell">
-            <span>إجمالي المصروف</span>
-            <strong id="mobCartCostPreview">0.00</strong>
-            <small>EGP</small>
-          </div>
-          <div class="mob-cart-total-cell profit">
-            <span>الربح المتوقع</span>
-            <strong id="mobCartProfitPreview">0.00</strong>
-            <small>EGP</small>
-          </div>
-        </div>
-
-        <button id="mobSaveCartSheetBtn" type="button" class="btn btn-primary btn-block btn-lg mob-save-btn" disabled>
-          <span>حفظ العمليات</span>
-        </button>
-      </div>
+  <dialog id="transactionDetailsDialog" class="modal transaction-details-dialog" aria-labelledby="txDetailsTitle">
+    <div class="modal-card">
+      <div class="modal-head"><div><span id="txDetailsStatus" class="panel-kicker"></span><h3 id="txDetailsTitle">تفاصيل العملية</h3></div><button type="button" class="icon-btn" data-dialog-close="transactionDetailsDialog" aria-label="إغلاق">×</button></div>
+      <div id="txDetailsBody"></div>
     </div>
-  </div>
-
-  <!-- 1. Quick Add Bottom Sheet -->
-  <div id="sheetQuickAdd" class="mob-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetQuickAddTitle">
-    <div class="mob-sheet-panel">
-      <div class="mob-sheet-handle"></div>
-      <div class="mob-sheet-head">
-        <div class="mob-sheet-title-group">
-          <span class="mob-sheet-kicker">تسجيل فوري</span>
-          <h3 id="sheetQuickAddTitle">إضافة عملية</h3>
-        </div>
-        <button type="button" class="mob-sheet-close-btn" data-sheet-close="sheetQuickAdd" aria-label="إغلاق">✕</button>
-      </div>
-      
-      <div class="mob-sheet-body">
-        <!-- Search Input -->
-        <div class="mob-sheet-search-wrap">
-          <span class="mob-sheet-search-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          </span>
-          <input id="mobQuickAddSearch" class="mob-sheet-search-input" type="search" placeholder="ابحث عن خدمة أو عرض..." autocomplete="off">
-          <button id="mobQuickAddSearchClear" class="mob-search-clear-btn hidden" type="button">✕</button>
-        </div>
-
-        <!-- Quick Action Shortcuts -->
-        <div class="mob-quick-add-actions">
-          <button id="mobOpenAmountOnlyBtn" type="button" class="mob-pill-action">
-            <span>⚡</span>
-            <b>تسجيل مبلغ فقط</b>
-          </button>
-          <button id="mobOpenWalletImportBtn" type="button" class="mob-pill-action">
-            <span>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="5" rx="3"/><path d="M16 12h.01"/><path d="M2 10h20"/></svg>
-            </span>
-            <b>رسالة كاش</b>
-          </button>
-        </div>
-
-        <!-- Dynamic Service Filter Chips -->
-        <div class="mob-services-chip-scroll" id="mobServicesChipRow"></div>
-
-        <!-- Presets Section Heading -->
-        <div class="mob-presets-section-head">
-          <span id="mobPresetsHeading">الأكثر استخدامًا والمفضلة</span>
-          <small id="mobPresetsCount">0 عرض</small>
-        </div>
-
-        <!-- Dynamic Presets List -->
-        <div id="mobPresetsList" class="mob-presets-list"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 2. Quick Confirm Bottom Sheet -->
-  <div id="sheetQuickConfirm" class="mob-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetQuickConfirmTitle">
-    <div class="mob-sheet-panel mob-confirm-panel">
-      <div class="mob-sheet-handle"></div>
-      <div class="mob-sheet-head">
-        <div class="mob-sheet-title-group">
-          <span class="mob-sheet-kicker">تأكيد العملية</span>
-          <h3 id="sheetQuickConfirmTitle">تفاصيل الشحنة</h3>
-        </div>
-        <button type="button" class="mob-sheet-close-btn" data-sheet-close="sheetQuickConfirm" aria-label="إغلاق">✕</button>
-      </div>
-
-      <div class="mob-sheet-body">
-        <div class="mob-confirm-highlight">
-          <div class="mob-confirm-service-icon" id="confirmServiceIcon">🎮</div>
-          <div class="mob-confirm-details">
-            <strong id="confirmItemName">—</strong>
-            <span id="confirmOfferName">—</span>
-          </div>
-        </div>
-
-        <div class="mob-confirm-kpis">
-          <div class="mob-confirm-kpi-item in">
-            <span>الداخل</span>
-            <strong id="confirmPaidDisplay">0 EGP</strong>
-          </div>
-          <div class="mob-confirm-kpi-item out">
-            <span>المصروف</span>
-            <strong id="confirmCostDisplay">0 EGP</strong>
-          </div>
-          <div class="mob-confirm-kpi-item profit">
-            <span>الربح</span>
-            <strong id="confirmProfitDisplay">+0 EGP</strong>
-          </div>
-        </div>
-
-        <details class="mob-confirm-adjustments">
-          <summary><span>تعديل المبالغ أو الكمية</span> <em>(اختياري)</em></summary>
-          <div class="mob-adjust-grid">
-            <label class="mob-field">
-              <span>الكمية</span>
-              <input id="confirmQtyInput" class="control ltr" type="number" min="1" value="1" inputmode="numeric">
-            </label>
-            <label class="mob-field">
-              <span>الداخل / واحدة</span>
-              <input id="confirmPaidInput" class="control ltr" type="number" step="0.01" min="0" inputmode="decimal">
-            </label>
-            <label class="mob-field">
-              <span>المصروف / واحدة</span>
-              <input id="confirmCostInput" class="control ltr" type="number" step="0.01" min="0" inputmode="decimal">
-            </label>
-            <label class="mob-field">
-              <span>التاريخ</span>
-              <input id="confirmDateInput" class="control ltr" type="date">
-            </label>
-            <label class="mob-field full-col">
-              <span>ملاحظة</span>
-              <input id="confirmNoteInput" class="control" placeholder="اختياري...">
-            </label>
-          </div>
-        </details>
-
-        <input type="hidden" id="confirmPresetId">
-
-        <div class="mob-confirm-actions">
-          <button id="confirmSaveTxBtn" type="button" class="btn btn-primary btn-block btn-lg mob-save-btn">
-            <span>✓ حفظ العملية</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 3. Amount-Only Fast Mode Sheet -->
-  <div id="sheetAmountOnly" class="mob-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetAmountOnlyTitle">
-    <div class="mob-sheet-panel">
-      <div class="mob-sheet-handle"></div>
-      <div class="mob-sheet-head">
-        <div class="mob-sheet-title-group">
-          <span class="mob-sheet-kicker">تسجيل سريع</span>
-          <h3 id="sheetAmountOnlyTitle">تسجيل مبلغ فقط</h3>
-        </div>
-        <button type="button" class="mob-sheet-close-btn" data-sheet-close="sheetAmountOnly" aria-label="إغلاق">✕</button>
-      </div>
-
-      <div class="mob-sheet-body">
-        <p class="mob-sheet-desc">سجّل المبلغ المستلم الآن فورًا، وحدد الخدمة والعميل لاحقًا في أي وقت بدون تعطيل شغلك.</p>
-        
-        <div class="mob-amount-input-box">
-          <span class="mob-amount-currency">EGP</span>
-          <input id="amountOnlyInput" class="mob-huge-amount-input" type="number" step="any" placeholder="0" inputmode="decimal">
-        </div>
-
-        <div class="mob-field-stack">
-          <label class="mob-field">
-            <span>ملاحظة سريعة <em>(اختياري)</em></span>
-            <input id="amountOnlyNote" class="control" placeholder="اسم العميل أو رقم العملية...">
-          </label>
-        </div>
-
-        <div class="mob-confirm-actions">
-          <button id="saveAmountOnlyBtn" type="button" class="btn btn-primary btn-block btn-lg mob-save-btn">
-            <span>سجل وحدد الخدمة لاحقًا</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 4. Transaction Details Bottom Sheet -->
-  <div id="sheetTxDetails" class="mob-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetTxDetailsTitle">
-    <div class="mob-sheet-panel">
-      <div class="mob-sheet-handle"></div>
-      <div class="mob-sheet-head">
-        <div class="mob-sheet-title-group">
-          <span class="mob-sheet-kicker" id="txDetailsStatus">تفاصيل العملية</span>
-          <h3 id="sheetTxDetailsTitle">معاينة العملية</h3>
-        </div>
-        <button type="button" class="mob-sheet-close-btn" data-sheet-close="sheetTxDetails" aria-label="إغلاق">✕</button>
-      </div>
-
-      <div class="mob-sheet-body" id="txDetailsBody"></div>
-    </div>
-  </div>
-
-  <!-- 5. History Filter Bottom Sheet -->
-  <div id="sheetHistoryFilter" class="mob-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetFilterTitle">
-    <div class="mob-sheet-panel">
-      <div class="mob-sheet-handle"></div>
-      <div class="mob-sheet-head">
-        <div class="mob-sheet-title-group">
-          <span class="mob-sheet-kicker">تصفية متقدمة</span>
-          <h3 id="sheetFilterTitle">فلترة السجل</h3>
-        </div>
-        <button type="button" class="mob-sheet-close-btn" data-sheet-close="sheetHistoryFilter" aria-label="إغلاق">✕</button>
-      </div>
-
-      <div class="mob-sheet-body">
-        <div class="mob-filter-fields">
-          <label class="mob-field">
-            <span>من تاريخ</span>
-            <input id="mobFilterFrom" class="control ltr" type="date">
-          </label>
-          <label class="mob-field">
-            <span>إلى تاريخ</span>
-            <input id="mobFilterTo" class="control ltr" type="date">
-          </label>
-          <label class="mob-field">
-            <span>الخدمة</span>
-            <select id="mobFilterService" class="control">
-              <option value="">كل الخدمات</option>
-            </select>
-          </label>
-          <label class="mob-switch-field">
-            <span>إظهار العمليات المؤرشفة</span>
-            <input id="mobFilterArchived" type="checkbox">
-          </label>
-        </div>
-
-        <div class="mob-filter-footer-actions">
-          <button id="mobFilterResetBtn" type="button" class="btn btn-ghost">إعادة ضبط</button>
-          <button id="mobFilterApplyBtn" type="button" class="btn btn-primary">تطبيق الفلترة</button>
-        </div>
-      </div>
-    </div>
-  </div>
+  </dialog>
 
   <!-- 6. Account Bottom Sheet -->
   <div id="sheetAccount" class="mob-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheetAccountTitle">
@@ -1178,10 +606,25 @@
     </div>
   </div>
 
-  <!-- Mobile Snackbar Host -->
-  <div id="mobSnackbarHost" class="mob-snackbar-host mobile-only" aria-live="polite"></div>
-
-  <dialog id="editTransactionDialog" class="modal"><form id="editTransactionForm" class="modal-card" novalidate><div class="modal-head"><div><span class="panel-kicker">تعديل</span><h3>العملية</h3></div><button type="button" class="icon-btn" data-dialog-close="editTransactionDialog" aria-label="إغلاق">×</button></div><div class="form-grid-2"><label class="field"><span>التاريخ</span><input id="editTxDate" class="control" type="date"></label><label class="field"><span>الكمية</span><input id="editTxQty" class="control ltr" type="number" min="1"></label><label class="field"><span>المنتج / الخدمة</span><input id="editTxItem" class="control"></label><label class="field"><span>العرض</span><input id="editTxOffer" class="control"></label><label class="field"><span>الداخل / واحدة</span><input id="editTxPaid" class="control ltr" type="number" step="0.01" min="0"></label><label class="field"><span>مصروف / واحدة</span><input id="editTxCost" class="control ltr" type="number" step="0.01" min="0"></label></div><label class="field"><span>ملاحظة</span><input id="editTxNote" class="control"></label><input id="editTxId" type="hidden"><div id="editTxDialogError" class="dialog-error hidden" role="alert"></div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-dialog-close="editTransactionDialog">إلغاء</button><button id="saveEditTxBtn" type="submit" class="btn btn-primary">حفظ التعديل</button></div></form></dialog>
+  <dialog id="editTransactionDialog" class="modal transaction-details-dialog" aria-labelledby="editTxTitle">
+    <form id="editTransactionForm" class="modal-card" novalidate>
+      <div class="modal-head"><h3 id="editTxTitle">تعديل العملية</h3><button type="button" class="icon-btn" data-dialog-close="editTransactionDialog" aria-label="إغلاق">×</button></div>
+      <div class="form-grid-2">
+        <label class="field"><span>المنتج / الخدمة</span><input id="editTxItem" class="control" list="manualServicesList" required></label>
+        <label class="field"><span>العرض</span><input id="editTxOffer" class="control" required></label>
+        <label class="field"><span>الداخل / واحدة</span><input id="editTxPaid" class="control ltr" type="number" step="0.01" min="0" inputmode="decimal" required></label>
+        <label class="field"><span>المصروف / واحدة</span><input id="editTxCost" class="control ltr" type="number" step="0.01" min="0" inputmode="decimal" required></label>
+        <label class="field"><span>التاريخ</span><input id="editTxDate" class="control" type="date" required></label>
+        <label class="field"><span>الكمية</span><input id="editTxQty" class="control ltr" type="number" min="1" inputmode="numeric" required></label>
+      </div>
+      <div class="history-date-shortcuts"><button type="button" class="mini-btn" data-edit-date="today">تاريخ اليوم</button><button type="button" class="mini-btn" data-edit-date="yesterday">تاريخ أمس</button></div>
+      <label class="field"><span>ملاحظة</span><input id="editTxNote" class="control"></label>
+      <div class="edit-profit-summary"><span>ربح العملية بعد التعديل</span><output id="editTxProfit" dir="ltr"></output></div>
+      <input id="editTxId" type="hidden">
+      <div id="editTxDialogError" class="dialog-error hidden" role="alert"></div>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-dialog-close="editTransactionDialog">إلغاء</button><button id="saveEditTxBtn" type="submit" class="btn btn-primary">حفظ التعديل</button></div>
+    </form>
+  </dialog>
 
   <dialog id="presetDialog" class="modal"><form id="presetForm" class="modal-card" novalidate><div class="modal-head"><div><span class="panel-kicker">العروض</span><h3 id="presetDialogTitle">عرض جديد</h3></div><button type="button" class="icon-btn" data-dialog-close="presetDialog" aria-label="إغلاق">×</button></div><div class="form-grid-2"><label class="field"><span>المنتج / الخدمة</span><input id="presetItem" class="control"></label><label class="field"><span>العرض</span><input id="presetOffer" class="control"></label><label class="field"><span>الداخل / واحدة</span><input id="presetPaid" class="control ltr" type="number" step="0.01" min="0"></label><label class="field"><span>مصروف / واحدة</span><input id="presetCost" class="control ltr" type="number" step="0.01" min="0"></label><label class="field"><span>الترتيب المخصص (تعديل حر)</span><input id="presetCustomOrder" class="control ltr" type="number" min="1" placeholder="مثال: 1 للظهور أولاً"></label><label class="field"><span>لون الخدمة</span><input id="presetColor" class="control color-control" type="color" value="#6c7cff"></label></div><input id="presetId" type="hidden"><div id="presetDialogError" class="dialog-error hidden" role="alert"></div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-dialog-close="presetDialog">إلغاء</button><button id="savePresetBtn" type="submit" class="btn btn-primary">حفظ العرض</button></div></form></dialog>
 
@@ -1189,6 +632,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
   <datalist id="manualServicesList"></datalist>
-  <script type="module" src="./app.js?v=24"></script>
+  <script type="module" src="./app.js?v=25"></script>
 </body>
 </html>

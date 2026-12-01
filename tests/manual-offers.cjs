@@ -88,7 +88,7 @@ const sdk = {
   `
 };
 
-async function openPage(browser, url, width) {
+async function openPage(browser, url, width, initialData) {
   const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(7000);
   await page.route('**/*', route => {
@@ -97,13 +97,18 @@ async function openPage(browser, url, width) {
     const stub = target.hostname === 'www.gstatic.com' && sdk[path.basename(target.pathname)];
     return stub ? route.fulfill({ contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: stub }) : route.abort();
   });
+  if (initialData) {
+    await page.addInitScript(data => {
+      for (const [key,value] of Object.entries(data)) localStorage.setItem(key, JSON.stringify(value));
+    }, initialData);
+  }
   await page.goto(url);
   return page;
 }
 
-function readState(page) {
-  return page.evaluate(async () => {
-    const request = indexedDB.open('mox-v4-db');
+function readState(page, dbName = 'mox-v4-db') {
+  return page.evaluate(async dbName => {
+    const request = indexedDB.open(dbName);
     const database = await new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -117,7 +122,7 @@ function readState(page) {
     } finally {
       database.close();
     }
-  });
+  }, dbName);
 }
 
 async function fillEntry(page, prefix, values) {
@@ -160,8 +165,11 @@ async function run() {
     assert.equal(state.presets.length, 0);
     assert.equal(state.settings.lastView, 'history');
     await page.locator('#globalAddBtn').click();
+    await page.locator('#openManualEntryBtn').click();
     assert.equal(await page.locator('#manualNote').inputValue(), 'ملاحظة للعملية');
     await save.evaluate(button => { button.click(); button.click(); });
+    await page.waitForFunction(() => !document.getElementById('manualItem').value);
+    await page.locator('#cashierTabCart').click();
     await page.locator('#recentPresets [data-preset-id]').filter({ hasText: '١٢٠ شدة' }).waitFor();
     state = await readState(page);
     assert.equal(state.transactions.length, 1);
@@ -196,36 +204,36 @@ async function run() {
     assert.equal(state.presets[0].usageCount, 4);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('[data-mob-input-tab="manual"]').click();
-    await fillEntry(page, 'mobManual', { Item: 'خدمة تجريبية', Offer: '120 شدة', Paid: 110, Cost: 75 });
+    await page.locator('#openManualEntryBtn').click();
+    await fillEntry(page, 'manual', { Item: 'خدمة تجريبية', Offer: '120 شدة', Paid: 110, Cost: 75 });
     if (process.env.TEST_OUTPUT_DIR) {
       await fs.mkdir(process.env.TEST_OUTPUT_DIR, { recursive: true });
-      await page.locator('.mob-manual-card').screenshot({ path: path.join(process.env.TEST_OUTPUT_DIR, 'manual-mobile.png') });
+      await page.locator('.manual-panel').screenshot({ path: path.join(process.env.TEST_OUTPUT_DIR, 'manual-mobile.png') });
     }
-    await page.locator('#mobManualUpdatePreset').check();
-    await page.locator('#mobSaveManualBtn').click();
-    await page.waitForFunction(() => !document.getElementById('mobManualItem').value);
+    await page.locator('#manualUpdatePreset').check();
+    await save.click();
+    await page.waitForFunction(() => !document.getElementById('manualItem').value);
     state = await readState(page);
     assert.equal(state.presets.length, 1);
     assert.equal(state.presets[0].id, created.id);
     assert.deepEqual([state.presets[0].paid, state.presets[0].deducted, state.presets[0].usageCount], [110, 75, 5]);
 
-    await fillEntry(page, 'mobManual', { Item: 'خدمة جديدة', Offer: 'عرض مؤقت', Paid: 25, Cost: 0 });
+    await fillEntry(page, 'manual', { Item: 'خدمة جديدة', Offer: 'عرض مؤقت', Paid: 25, Cost: 0 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-    await page.locator('#mobManualSavePreset').uncheck();
-    await page.locator('#mobSaveManualBtn').click();
-    await page.waitForFunction(() => !document.getElementById('mobManualItem').value);
+    await page.locator('#manualSavePreset').uncheck();
+    await save.click();
+    await page.waitForFunction(() => !document.getElementById('manualItem').value);
     state = await readState(page);
     assert.equal(state.transactions.length, 5);
     assert.equal(state.presets.length, 1);
-    await page.locator('[data-mob-input-tab="cart"]').click();
-    await page.locator('#mobCartPresetSearch').fill('120 تجريبية');
-    await page.locator('#mobCartPresetsGrid').getByText('١٢٠ شدة', { exact: true }).waitFor();
-    await page.locator('[data-mob-input-tab="manual"]').click();
-    await fillEntry(page, 'mobManual', { Item: 'خدمة جديدة', Offer: 'عرض للمكتبة', Paid: 25, Cost: 0 });
-    await page.locator('#mobManualSavePreset').check();
-    await page.locator('#mobSaveManualBtn').click();
-    await page.waitForFunction(() => !document.getElementById('mobManualItem').value);
+    await page.locator('#cashierTabCart').click();
+    await page.locator('#quickPresetSearch').fill('120 تجريبية');
+    await page.locator('#presetDropdown').getByText(/١٢٠ شدة/).waitFor();
+    await page.locator('#openManualEntryBtn').click();
+    await fillEntry(page, 'manual', { Item: 'خدمة جديدة', Offer: 'عرض للمكتبة', Paid: 25, Cost: 0 });
+    await page.locator('#manualSavePreset').check();
+    await save.click();
+    await page.waitForFunction(() => !document.getElementById('manualItem').value);
     state = await readState(page);
     assert.equal(state.presets.find(p => p.offer === 'عرض للمكتبة').deducted, 0);
     assert.deepEqual(errors, []);
@@ -252,7 +260,7 @@ async function run() {
   }
 }
 
-module.exports = { server, openPage };
+module.exports = { server, openPage, readState };
 if (require.main === module) {
   run().catch(error => {
     console.error(error);

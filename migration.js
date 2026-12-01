@@ -6,7 +6,7 @@
 // data to Firestore while preserving local copies.
 // ============================================================
 
-import { uploadFullState } from './cloud-sync.js?v=24';
+import { uploadFullState } from './cloud-sync.js?v=25';
 
 const MIGRATION_FLAG_KEY = 'mox_cloud_migrated_';
 
