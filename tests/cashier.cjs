@@ -88,13 +88,14 @@ if(outputDir)require('node:fs').mkdirSync(outputDir,{recursive:true});
     assert.equal(overflow,false,`No page overflow at ${width}`);
   }
   await page.setViewportSize({width:390,height:844});
-  await page.waitForTimeout(250);
   await page.evaluate(()=>document.querySelectorAll('#toastHost .toast').forEach(el=>el.remove()));
   if(outputDir)await page.screenshot({path:path.join(outputDir,'cashier-filled-mobile.png'),fullPage:true});
   await page.emulateMedia({reducedMotion:'reduce'});
-  assert.equal(await page.locator('.cart-card').first().evaluate(el=>getComputedStyle(el).animationName),'none');
-  page.once('dialog',d=>d.accept());await page.locator('#clearQuickCart').click();assert.equal(await page.locator('#saveQuickTransaction').isDisabled(),true);
-  await page.reload();await page.locator('#moxLocalModeBtn').click();await page.waitForSelector('#recentPresets [data-preset-id]');assert.equal((await readState()).transactions.length,8);
+  await page.locator('#mobAddOpenCartTopBtn').click();
+  assert.equal(await page.locator('.mob-cart-card').count(),3);
+  assert.equal(await page.locator('.mob-cart-card').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+  page.once('dialog',d=>d.accept());await page.locator('#mobClearCartSheetBtn').click();assert.equal(await page.locator('#mobQuickSaveCartBtn').isDisabled(),true);
+  await page.reload();await page.locator('#moxLocalModeBtn').click();await page.waitForSelector('#mobCartPresetsGrid [data-preset-id]');assert.equal((await readState()).transactions.length,8);
   assert.deepEqual(errors,[]);
   console.log('PASS: independent rows, totals, single atomic write, double-save guard, abort/retry, bulk/filter, prices, search, escaping, empty reset, 4 viewport sizes, reduced motion, persistence.');
   await browser.close();await new Promise(r=>server.close(r));

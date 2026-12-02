@@ -4932,4 +4932,74 @@
   }
 }
 
+.history-recorded-time {
+  display: block;
+  color: var(--muted, #94a3b8);
+  font-size: .78rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  #view-today.mobile-smart-view #mobileTodayView,
+  #view-today.mobile-smart-view .dashboard-workspace > :not(#dashboardSmart) { display: none; }
+  #view-today.mobile-smart-view > .desktop-only { display: block !important; }
+  #view-add:has(#mobFloatingCartBar.visible) { padding-bottom: 76px; }
+  .mob-service-picker {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  #mobCartServiceChips {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(2, minmax(40px, auto));
+    grid-auto-columns: max-content;
+    align-items: stretch;
+    overscroll-behavior-inline: contain;
+    margin: 0;
+    padding: 2px;
+  }
+  #mobCartServiceChips .mob-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  #mobCartServiceChips small { font-size: .68rem; opacity: .82; }
+  .mob-service-picker .icon-btn { width: 42px; height: 42px; }
+  .mob-cart-tools-row, .mob-cart-tool-btns { flex-wrap: wrap; }
+  .mob-cart-tool-btns { min-width: 0; }
+  .mob-quick-sort-select { max-width: 100%; }
+  #mobCartPresetsGrid button.mob-preset-card {
+    text-align: start;
+    color: inherit;
+    font: inherit;
+  }
+  .mob-history-bar .mob-search-input-wrap { min-width: 0; }
+  #mobHistorySelectBtn { white-space: nowrap; }
+  #mobHistorySelectBtn[aria-pressed="true"] { background: #303975; color: #fff; }
+  #mobHistoryBulkBar { margin: 0 0 10px; }
+  .mob-history-bulk-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .mob-history-bulk-actions .history-bulk-date { grid-column: 1 / -1; }
+  #mobTxList.selecting .mob-tx-row {
+    position: relative;
+    padding-inline-start: 38px !important;
+    cursor: pointer;
+  }
+  .mob-history-check {
+    position: absolute;
+    inset-inline-start: 10px;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+  }
+  #mobTxList .mob-tx-row:has(.mob-history-check:checked) { background: #253059 !important; }
+  #mobHistoryMoreBtn { display: block; margin: 10px auto; }
+}
+
 

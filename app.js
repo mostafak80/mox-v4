@@ -110,6 +110,10 @@ import {
   function startOfMonth(date){ return new Date(date.getFullYear(),date.getMonth(),1); }
   function endOfMonth(date){ return new Date(date.getFullYear(),date.getMonth()+1,0); }
   function dateLabel(s){ const d=parseISO(s);return d?`${d.getDate()}/${d.getMonth()+1}`:''; }
+  function transactionRecordedTime(transaction) {
+    const recorded = new Date(transaction.createdAt);
+    return Number.isNaN(recorded.getTime()) ? '' : recorded.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  }
   function fullDateLabel(s){ const d=parseISO(s);return d?d.toLocaleDateString('ar-EG',{day:'numeric',month:'short',year:'numeric'}):''; }
   function englishDigits(v){ return String(v??'').replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/٫/g,'.').replace(/٬/g,','); }
   const normalizePresetText = value => normalize(englishDigits(value).replace(/[\u0640\u064b-\u065f\u0670]/g, ''));
@@ -468,6 +472,7 @@ import {
 
   function goView(name) {
     if(!$(`view-${name}`)) name='today';
+    $('view-today').classList.remove('mobile-smart-view');
     $$('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${name}`));
     $$('.nav-item,.mobile-nav button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));
     state.settings.lastView=name; saveState('view');
@@ -542,6 +547,7 @@ import {
   // Dashboard (Today)
   // ============================================================
   function renderToday() {
+    renderMobileToday();
     const t=todayISO(),y=localDateISO(addDays(new Date(),-1));
     const s=statsForRange(t,t),sy=statsForRange(y,y);
     $('kpiIncome').textContent=fmt(s.income);$('kpiCost').textContent=fmt(s.cost);$('kpiProfit').textContent=fmt(s.profit);$('kpiCount').textContent=s.count;
@@ -774,16 +780,30 @@ import {
     _cloudSync(() => syncSettings(state.settings));
     renderRecentPresets();
     renderPresetManager();
+    renderMobileCashier();
   }
 
   function sortedPresets(){
     return [...state.presets].filter(p => p.active !== false).sort(comparePresets);
   }
-  function updateServiceArrows() {
-    const chips = $('cashierServiceChips');
+  function updateServiceArrows(rail = 'cashierServiceChips', right = 'cashierServiceStart', left = 'cashierServiceEnd') {
+    const chips = $(rail);
     const offset = Math.abs(chips.scrollLeft);
-    $('cashierServiceStart').disabled = quickCartSaving || offset <= 1;
-    $('cashierServiceEnd').disabled = quickCartSaving || offset >= chips.scrollWidth - chips.clientWidth - 1;
+    $(right).disabled = quickCartSaving || offset <= 1;
+    $(left).disabled = quickCartSaving || offset >= chips.scrollWidth - chips.clientWidth - 1;
+  }
+
+  function bindServiceRail(rail, right, left) {
+    const chips = $(rail);
+    const update = () => updateServiceArrows(rail, right, left);
+    const scroll = direction => chips.scrollBy({
+      left: direction * Math.max(100, chips.clientWidth * .8),
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    });
+    chips.addEventListener('scroll', update, { passive: true });
+    new ResizeObserver(update).observe(chips);
+    $(right).onclick = () => scroll(1);
+    $(left).onclick = () => scroll(-1);
   }
 
   function renderServiceChips(presets, selected) {
@@ -817,13 +837,14 @@ import {
       $(button.getAttribute('aria-controls')).classList.toggle('hidden', !active);
       if (active && focus) button.focus({ preventScroll: true });
     });
-    if (tab === 'cart') requestAnimationFrame(updateServiceArrows);
+    if (tab === 'cart') requestAnimationFrame(() => updateServiceArrows());
     updateCartSummary();
   }
 
   function openCashier(tab = 'cart') {
     if (quickCartSaving || manualSaving || amountSaving) return;
     setCashierTab(tab);
+    setMobileInputTab(tab);
     goView('add');
   }
 
@@ -837,11 +858,15 @@ import {
   function renderAdd(){
     $('addDate').value ||= todayISO();
     $('manualDate').value ||= todayISO();
+    $('mobManualDate').value ||= todayISO();
+    $('mobCartBatchDate').value ||= todayISO();
     $('amountOnlyDate').value ||= todayISO();
     const services = [...new Set(state.presets.filter(p => p.active !== false).map(p => p.item).filter(Boolean))];
     $('manualServicesList').replaceChildren(...services.sort((a, b) => a.localeCompare(b, 'ar')).map(name => new Option(name)));
     renderManualEntry();
+    renderManualEntry('mobManual');
     renderRecentPresets();
+    renderMobileCashier();
     renderQuickCart();
   }
   function renderRecentPresets(){
@@ -939,21 +964,23 @@ import {
     return t;
   }
 
-  async function saveAmountOnly(event) {
+  async function saveAmountOnly(event, mobile = false) {
     event.preventDefault();
     if (amountSaving || manualSaving || quickCartSaving || historyBulkSaving) return;
-    const paid = $('amountOnlyInput').valueAsNumber;
+    const input = $(mobile ? 'mobAmountOnlyInput' : 'amountOnlyInput');
+    const note = $(mobile ? 'mobAmountOnlyNote' : 'amountOnlyNote');
+    const paid = input.valueAsNumber;
     if (!Number.isFinite(paid) || paid <= 0) return toast('اكتب مبلغ صحيح أكبر من الصفر.', 'error');
     amountSaving = true;
-    const button = $('saveAmountOnlyBtn');
+    const button = $(mobile ? 'mobSaveAmountOnlyBtn' : 'saveAmountOnlyBtn');
     button.disabled = true;
     try {
       const receipt = await addTransaction({
-        date: $('amountOnlyDate').value, paid, deducted: 0, quantity: 1,
-        note: $('amountOnlyNote').value.trim(), source: 'مبلغ سريع', classificationStatus: 'unclassified'
+        date: mobile ? todayISO() : $('amountOnlyDate').value, paid, deducted: 0, quantity: 1,
+        note: note.value.trim(), source: 'مبلغ سريع', classificationStatus: 'unclassified'
       }, 'تسجيل مبلغ سريع');
-      $('amountOnlyInput').value = '';
-      $('amountOnlyNote').value = '';
+      input.value = '';
+      note.value = '';
       renderAll();
       toast(`تم تسجيل ${fmt(paid)} ج.م. العملية جاهزة للتصنيف من السجل.`, 'success', 5000, async () => {
         const entry = state.transactions.find(t => t.id === receipt.id && t.updatedAt === receipt.updatedAt);
@@ -974,11 +1001,11 @@ import {
 
   function addToQuickCart(id, render=true){ if(quickCartSaving)return;const p=state.presets.find(x=>x.id===id&&x.active!==false);if(!p)return;const row=quickCart.find(x=>x.id===id);if(row)row.quantity++;else quickCart.push({id:p.id,item:p.item,offer:p.offer,paid:p.paid,deducted:p.deducted,quantity:1});if(render){renderQuickCart(id);syncOfferCartCounts();} }
   function syncOfferCartCounts(){
-    $$('#recentPresets [data-preset-id]').forEach(button=>{
+    $$('#recentPresets [data-preset-id], #mobCartPresetsGrid [data-preset-id]').forEach(button=>{
       const count=quickCart.find(row=>row.id===button.dataset.presetId)?.quantity||0;
       button.classList.toggle('in-cart',count>0);
-      const badge=button.querySelector('.offer-cart-count');
-      if(badge) badge.textContent=count||'+';
+      const badge=button.querySelector('.offer-cart-count, .mob-preset-cart-badge');
+      if (badge && !(mobileCartBulkMode && badge.classList.contains('mob-preset-cart-badge'))) badge.textContent = count || (badge.classList.contains('mob-preset-cart-badge') ? '＋' : '+');
     });
   }
   function changeCartQty(id,delta){ if(quickCartSaving)return;const row=quickCart.find(x=>x.id===id);if(!row)return;row.quantity=Math.max(1,row.quantity+delta);renderQuickCart(id);syncOfferCartCounts(); }
@@ -1006,6 +1033,49 @@ import {
     $('cashierFloatProfit').textContent = `ربح ${fmt(t.income-t.cost)} ج.م`;
     $('cashierFloatCart').classList.toggle('hidden', !t.count || cashierTab !== 'cart');
     $('cashierFloatSave').disabled = quickCartSaving || !t.count;
+
+    // Mobile Elements Sync
+    const mobCountBadge = $('mobCartTopCountBadge');
+    if (mobCountBadge) {
+      mobCountBadge.textContent = t.count;
+      mobCountBadge.classList.toggle('hidden', t.count === 0);
+    }
+    const mobFloatBadge = $('mobFloatingCartBadge');
+    if (mobFloatBadge) mobFloatBadge.textContent = t.count;
+
+    const mobFloatCount = $('mobFloatingCartCount');
+    if (mobFloatCount) mobFloatCount.textContent = t.count ? `${fmt(t.count,0)} شحنة في السلة` : 'سلة العمليات فارغة';
+
+    const mobFloatProfit = $('mobFloatingCartProfit');
+    if (mobFloatProfit) mobFloatProfit.textContent = `الربح المتوقع: ${fmt(t.income - t.cost)} EGP`;
+
+    const mobFloatBar = $('mobFloatingCartBar');
+    if (mobFloatBar) {
+      mobFloatBar.classList.toggle('visible', t.count > 0 && mobileInputTab === 'cart');
+    }
+
+    const mobSheetSummary = $('mobSheetCartSummary');
+    if (mobSheetSummary) mobSheetSummary.textContent = `${fmt(t.count,0)} شحنة · ${fmt(quickCart.length,0)} عرض مختار`;
+
+    if ($('mobCartIncomePreview')) $('mobCartIncomePreview').textContent = fmt(t.income);
+    if ($('mobCartCostPreview')) $('mobCartCostPreview').textContent = fmt(t.cost);
+    if ($('mobCartProfitPreview')) {
+      $('mobCartProfitPreview').textContent = fmt(t.income - t.cost);
+      $('mobCartProfitPreview').classList.toggle('negative', t.income < t.cost);
+    }
+
+    const mobSaveBtn = $('mobQuickSaveCartBtn');
+    if (mobSaveBtn) {
+      mobSaveBtn.disabled = quickCartSaving || !t.count;
+      mobSaveBtn.textContent = quickCartSaving ? 'جارٍ الحفظ…' : (t.count ? `حفظ (${fmt(t.count,0)})` : 'حفظ العمليات');
+    }
+
+    const mobSaveSheetBtn = $('mobSaveCartSheetBtn');
+    if (mobSaveSheetBtn) {
+      mobSaveSheetBtn.disabled = quickCartSaving || !t.count;
+      mobSaveSheetBtn.textContent = quickCartSaving ? 'جارٍ حفظ العمليات…' : (t.count ? `حفظ العمليات · ${fmt(t.count,0)} شحنة` : 'حفظ العمليات');
+    }
+    $('mobClearCartSheetBtn').disabled = quickCartSaving || !t.count;
   }
 
   function renderQuickCart(changedId=''){
@@ -1035,6 +1105,8 @@ import {
           box.append(el);
         }
         el.querySelector('.cart-quantity').textContent=row.quantity;
+        const priceInput = el.querySelector('input');
+        if (priceInput !== active) priceInput.value = Number.isFinite(row.paid) ? row.paid : '';
         el.querySelector('.cart-line-total b').textContent=fmt(row.paid*row.quantity);
         el.querySelectorAll('button,input').forEach(control=>control.disabled=quickCartSaving);
         el.querySelector('[data-cart-action="minus"]').disabled=quickCartSaving||row.quantity<=1;
@@ -1049,22 +1121,31 @@ import {
         (row?.querySelector(`[data-cart-action="${focusAction}"]`)||box.querySelector('button:not(:disabled)')||$('quickPresetSearch')).focus();
       }
     }
+    if (!$('sheetMobileCart').classList.contains('hidden')) renderMobileCartList();
     updateCartSummary();
   }
   function setCashierSaving(saving){
     quickCartSaving=saving;
     $$('#view-add .cashier-layout button, #view-add .cashier-layout input, #cashierSort').forEach(el=>el.disabled=saving);
+    $$('#mobPaneCart button, #mobPaneCart select, #mobPaneCart input, #mobCartBatchDate, #mobCartBatchNote').forEach(control => control.disabled = saving);
     renderQuickCart();
     updateServiceArrows();
+    updateServiceArrows('mobCartServiceChips', 'mobServiceRight', 'mobServiceLeft');
   }
 
   async function saveQuickTransaction() {
     if(quickCartSaving||manualSaving||amountSaving||historyBulkSaving||!quickCart.length)return;
     if(!$('addDate').reportValidity())return;
     for(const input of $$('#quickCart input'))if(!input.reportValidity())return;
-    const date=$('addDate').value,note=$('addNote').value.trim();
+    return saveCartBatch($('addDate').value, $('addNote').value.trim());
+  }
+
+  async function saveCartBatch(date, note) {
+    if (quickCartSaving || manualSaving || amountSaving || historyBulkSaving || !quickCart.length) return;
     if(quickCart.some(r=>!Number.isSafeInteger(r.quantity)||r.quantity<1||!Number.isFinite(r.paid)||r.paid<0||!Number.isFinite(r.deducted)||r.deducted<0))return toast('راجع الكميات والأسعار في السلة.','error');
     const created=[],usageBefore=new Map(),previousMeta={...state.meta},previousAudit=[...state.audit];
+    const target = state;
+    let finishWrite;
     setCashierSaving(true);
     try{
       for(const row of quickCart){
@@ -1075,7 +1156,9 @@ import {
       state.transactions=state.transactions.concat(created);
       audit(state,'حفظ سلة العمليات',date,{count:created.length,offers:quickCart.map(r=>({item:r.item,offer:r.offer,quantity:r.quantity}))});
       state.meta.updatedAt=nowIso();state.meta.reason='cashier-batch';
-      await idbSet(STATE_KEY,sanitizeState(state));
+      const write = idbSet(STATE_KEY, sanitizeState(target));
+      atomicWriteFinished = new Promise(resolve => { finishWrite = resolve; });
+      await write;
     }catch(error){
       const ids=new Set(created.map(t=>t.id));
       state.transactions=state.transactions.filter(t=>!ids.has(t.id));
@@ -1085,34 +1168,42 @@ import {
       toast('تعذر الحفظ. السلة محفوظة أمامك؛ جرّب مرة تانية.','error',6000);
       console.error('Cashier batch save failed',error);
       return;
+    } finally {
+      atomicWriteFinished = null;
+      finishWrite?.();
     }
 
-    // Cloud sync batch (non-blocking, offline-safe).
+    // Read the latest revisions if the upload was deferred while offline.
     _cloudSync(async () => {
-      await syncTransactionBatch(created);
-      const updatedPresets = [...usageBefore.keys()].map(id => state.presets.find(p=>p.id===id)).filter(Boolean);
-      if (updatedPresets.length) await syncPresetBatch(updatedPresets);
-    });
+      const ids = new Set(created.map(row => row.id));
+      await syncTransactionBatch(
+        target.transactions.filter(row => ids.has(row.id)),
+        target.presets.filter(preset => usageBefore.has(preset.id))
+      );
+    }, { useFirestoreCache: true });
 
     quickCart=[];bulkPresetSelection.clear();bulkPresetMode=false;
+    mobileCartBulkSelection.clear();
+    mobileCartBulkMode = false;
     $('addNote').value='';$('quickPresetSearch').value='';$('presetDropdown').classList.add('hidden');
     setCashierSaving(false);renderAll();renderStorageInfo();
     toast(`تم حفظ ${created.length} شحنة، كل شحنة في صف مستقل في السجل.`,'success',5000);
+    return true;
   }
 
   // Both manual forms use the same rules and commit the sale and preset together.
   const sameManualPrices = (preset, entry) => preset.paid === entry.paid && preset.deducted === entry.deducted;
   const manualPresetTerms = preset => JSON.stringify([preset.id, preset.paid, preset.deducted]);
 
-  function readManualEntry() {
+  function readManualEntry(prefix = 'manual') {
     return {
-      item: $('manualItem').value.trim(),
-      offer: $('manualOffer').value.trim(),
-      paid: $('manualPaid').valueAsNumber,
-      deducted: $('manualCost').valueAsNumber,
-      quantity: $('manualQty').valueAsNumber,
-      date: $('manualDate').value,
-      note: $('manualNote').value.trim()
+      item: $(prefix+'Item').value.trim(),
+      offer: $(prefix+'Offer').value.trim(),
+      paid: $(prefix+'Paid').valueAsNumber,
+      deducted: $(prefix+'Cost').valueAsNumber,
+      quantity: $(prefix+'Qty').valueAsNumber,
+      date: $(prefix+'Date').value,
+      note: $(prefix+'Note').value.trim()
     };
   }
 
@@ -1127,15 +1218,15 @@ import {
     return { kind: 'manage' };
   }
 
-  function renderManualEntry() {
-    const entry = readManualEntry();
+  function renderManualEntry(prefix = 'manual') {
+    const entry = readManualEntry(prefix);
     const { paid, deducted, quantity } = entry;
     const income = paid * quantity, expense = deducted * quantity, profit = income - expense;
     for (const [suffix, amount] of [['Income', income], ['Expense', expense], ['Profit', profit]]) {
-      $('manual'+suffix).textContent = Number.isFinite(amount) ? fmt(amount) : '—';
+      $(prefix+suffix).textContent = Number.isFinite(amount) ? fmt(amount) : '—';
     }
-    $('manualProfit').parentElement.dataset.result = profit < 0 ? 'loss' : profit > 0 ? 'profit' : 'neutral';
-    const margin = $('manualMargin');
+    $(prefix+'Profit').parentElement.dataset.result = profit < 0 ? 'loss' : profit > 0 ? 'profit' : 'neutral';
+    const margin = $(prefix+'Margin');
     const marginPercent = profit / income * 100;
     const showMargin = income > 0 && Number.isFinite(marginPercent);
     margin.textContent = showMargin ? `هامش ${fmtSmart(Math.round(marginPercent * 10) / 10)}٪` : '';
@@ -1149,7 +1240,7 @@ import {
       if (exact && sameManualPrices(preset, entry)) return [];
       return [{ preset, score: exact ? 2 : itemName === item ? 1 : 0 }];
     }).sort((a, b) => b.score - a.score || num(b.preset.usageCount) - num(a.preset.usageCount)).slice(0, 3).map(({ preset }) => preset) : [];
-    const box = $('manualSuggestions');
+    const box = $(prefix+'Suggestions');
     const signature = JSON.stringify(suggestions.map(p => [p.id, p.item, p.offer, p.paid, p.deducted]));
     if (box.dataset.signature !== signature) {
       box.dataset.signature = signature;
@@ -1161,11 +1252,11 @@ import {
     }
     box.classList.toggle('hidden', !suggestions.length);
 
-    const save = $('manualSavePreset').checked;
+    const save = $(prefix+'SavePreset').checked;
     const plan = manualPresetPlan(entry);
     const showUpdate = save && plan.kind === 'change' && Number.isFinite(paid) && Number.isFinite(deducted);
-    const update = $('manualUpdatePreset');
-    $('manualUpdateOption').classList.toggle('hidden', !showUpdate);
+    const update = $(prefix+'UpdatePreset');
+    $(prefix+'UpdateOption').classList.toggle('hidden', !showUpdate);
     const terms = showUpdate ? manualPresetTerms(plan.preset) : '';
     if (update.dataset.terms !== terms) {
       update.dataset.terms = terms;
@@ -1178,13 +1269,13 @@ import {
       change: `السعر المحفوظ ${fmtSmart(plan.preset?.paid)} ج.م والمصروف ${fmtSmart(plan.preset?.deducted)} ج.م.`,
       manage: 'فيه عرض محفوظ بنفس الاسم. تقدر تراجع نسخه وأسعاره من إدارة العروض.'
     };
-    const status = $('manualPresetStatus');
+    const status = $(prefix+'PresetStatus');
     let statusText = messages[plan.kind];
     if (!save) statusText = 'هيتحفظ تسجيل العملية فقط.';
     else if (plan.kind === 'change' && !showUpdate) statusText = 'العرض موجود. اكتب الأسعار أو اختار السعر المحفوظ.';
     if (status.textContent !== statusText) status.textContent = statusText;
 
-    const button = $('saveManualBtn');
+    const button = $(prefix === 'manual' ? 'saveManualBtn' : 'mobSaveManualBtn');
     button.disabled = manualSaving;
     let label = 'حفظ العملية';
     if (save && (plan.kind === 'create' || plan.kind === 'empty')) label = 'حفظ العملية والعرض';
@@ -1192,37 +1283,37 @@ import {
     button.textContent = manualSaving ? 'جارٍ الحفظ…' : label;
   }
 
-  function bindManualEntry() {
-    const form = $('manualForm');
+  function bindManualEntry(prefix = 'manual') {
+    const form = $(prefix+'Form');
     form.oninput = event => {
-      if (['Item', 'Offer', 'Paid', 'Cost', 'SavePreset'].some(field => event.target.id === 'manual'+field)) {
-        $('manualUpdatePreset').checked = false;
+      if (['Item', 'Offer', 'Paid', 'Cost', 'SavePreset'].some(field => event.target.id === prefix+field)) {
+        $(prefix+'UpdatePreset').checked = false;
       }
-      renderManualEntry();
+      renderManualEntry(prefix);
     };
-    $('manualSuggestions').onclick = event => {
+    $(prefix+'Suggestions').onclick = event => {
       const button = event.target.closest('[data-manual-preset]');
       const preset = state.presets.find(p => p.id === button?.dataset.manualPreset && p.active !== false);
       if (!preset) return;
-      $('manualItem').value = preset.item;
-      $('manualOffer').value = preset.offer;
-      $('manualPaid').value = preset.paid;
-      $('manualCost').value = preset.deducted;
-      $('manualUpdatePreset').checked = false;
-      renderManualEntry();
-      $('manualPaid').focus();
+      $(prefix+'Item').value = preset.item;
+      $(prefix+'Offer').value = preset.offer;
+      $(prefix+'Paid').value = preset.paid;
+      $(prefix+'Cost').value = preset.deducted;
+      $(prefix+'UpdatePreset').checked = false;
+      renderManualEntry(prefix);
+      $(prefix+'Paid').focus();
     };
     form.onsubmit = event => {
       event.preventDefault();
-      saveManualEntry();
+      saveManualEntry(prefix);
     };
   }
 
-  async function saveManualEntry() {
+  async function saveManualEntry(prefix = 'manual') {
     if (manualSaving || quickCartSaving || amountSaving || historyBulkSaving) return;
-    const entry = readManualEntry();
+    const entry = readManualEntry(prefix);
     for (const field of ['Item', 'Offer']) {
-      const input = $('manual'+field);
+      const input = $(prefix+field);
       if (!normalizePresetText(input.value)) {
         input.focus();
         return toast('اكتب اسم الخدمة والعرض.','error');
@@ -1231,9 +1322,9 @@ import {
     if (!Number.isSafeInteger(entry.quantity) || !Number.isFinite(entry.paid * entry.quantity + entry.deducted * entry.quantity)) {
       return toast('راجع الكمية وأسعار الوحدة.','error');
     }
-    const save = $('manualSavePreset').checked;
+    const save = $(prefix+'SavePreset').checked;
     const { kind, preset } = manualPresetPlan(entry);
-    const update = $('manualUpdatePreset');
+    const update = $(prefix+'UpdatePreset');
     const updatePrices = save && kind === 'change' && update.checked && update.dataset.terms === manualPresetTerms(preset);
     const at = nowIso();
     const service = preset || state.presets.find(p => p.active !== false && normalizePresetText(p.item) === normalizePresetText(entry.item));
@@ -1258,6 +1349,7 @@ import {
     const previousAudit = target.audit, previousMeta = target.meta;
     manualSaving = true;
     renderManualEntry();
+    renderManualEntry('mobManual');
     target.transactions.push(sale);
     if (savedPreset) {
       if (preset) target.presets = target.presets.map(p => p === preset ? savedPreset : p);
@@ -1289,6 +1381,7 @@ import {
       finishWrite?.();
       manualSaving = false;
       renderManualEntry();
+      renderManualEntry('mobManual');
     }
     if (state !== target) return;
 
@@ -1299,13 +1392,17 @@ import {
       const offer = savedPreset && target.presets.find(p => p.id === savedPreset.id);
       return syncTransactionBatch([transaction], offer ? [offer] : []);
     }, { useFirestoreCache: true });
-    $('manualForm').reset();
-    $('manualDate').value = entry.date;
-    $('manualSavePreset').checked = manualSavePreferenceBeforeCopy ?? save;
-    manualSavePreferenceBeforeCopy = null;
+    $(prefix+'Form').reset();
+    $(prefix+'Date').value = entry.date;
+    if (prefix === 'manual') {
+      $(prefix+'SavePreset').checked = manualSavePreferenceBeforeCopy ?? save;
+      manualSavePreferenceBeforeCopy = null;
+    } else {
+      $(prefix+'SavePreset').checked = save;
+    }
     renderAll();
     renderStorageInfo();
-    $('manualItem').focus();
+    $(prefix+'Item').focus();
     toast(updatePrices ? 'تم حفظ العملية وتحديث سعر العرض الجاهز.'
       : kind === 'create' && savedPreset ? 'تم حفظ العملية وإضافة العرض للعروض الجاهزة.'
       : 'تم حفظ العملية.', 'success');
@@ -1365,8 +1462,8 @@ import {
 
   function suggestPreset(amountOrMessage){ const message=typeof amountOrMessage==='object'?amountOrMessage:{amount:amountOrMessage};return rankPresetSuggestions(message)[0]?.preset||null; }
 
-  function analyzeWallet(){
-    walletParsed=parseWalletMessages($('walletMessages').value).map(x=>{
+  function analyzeWallet(messageId = 'walletMessages'){
+    walletParsed=parseWalletMessages($(messageId).value).map(x=>{
       const suggestions=rankPresetSuggestions(x),top=suggestions[0];
       return {...x,suggestions,presetId:top&&top.confidence>=38?top.preset.id:'',confidence:top?.confidence||0,suggestionReason:top?.reason||'لم أجد عرضًا مناسبًا'};
     });
@@ -1376,6 +1473,7 @@ import {
   }
 
   function renderWalletPreview(){
+    renderMobileWalletPreview();
     const wrap=$('walletPreviewWrap'),stats=$('walletImportStats');if(!walletParsed.length){wrap.classList.add('hidden');stats.classList.add('hidden');return;}
     const existing=new Set(state.transactions.map(t=>t.externalRef).filter(Boolean));const fresh=walletParsed.filter(x=>!existing.has(x.ref));const total=walletParsed.reduce((s,x)=>s+x.amount,0);
     const high=walletParsed.filter(x=>x.confidence>=75).length,review=walletParsed.filter(x=>x.confidence<55).length;
@@ -1433,6 +1531,7 @@ import {
       added?'success':'error',
       5000
     );
+    return added;
   }
 
   // ============================================================
@@ -1515,11 +1614,26 @@ import {
     if($('smartPricing'))$('smartPricing').innerHTML=pricing.length?pricing.slice(0,5).map(s=>`<div class="smart-list-item pricing-suggestion"><div class="smart-list-icon">↗</div><div class="smart-list-main"><b>${esc(s.preset.item)} — ${esc(s.preset.offer)}</b><span>${esc(s.reasons.join(' · '))}</span><small>السعر الحالي ${fmt(s.current)} ← المقترح ${fmt(s.target)} EGP</small></div><div class="smart-list-side"><em>${(s.margin*100).toFixed(1)}%</em><button class="mini-btn smart-apply-price" data-smart-price="${s.preset.id}" data-target="${s.target}">تطبيق</button></div></div>`).join(''):'<div class="smart-empty"><span>✓</span><b>التسعير الحالي متوازن</b><small>مفيش عرض محتاج رفع سعر واضح بناءً على آخر 90 يوم.</small></div>';
     $$('[data-smart-tx]').forEach(b=>b.onclick=()=>focusHistoryTransaction(b.dataset.smartTx));
     $$('[data-smart-price]').forEach(b=>b.onclick=()=>applySmartPrice(b.dataset.smartPrice,num(b.dataset.target)));
-    if($('openAllAnomaliesBtn'))$('openAllAnomaliesBtn').onclick=()=>{goView('history');$('historyFrom').value='';$('historyTo').value='';$('historySearch').value='';renderHistory();};
+    if ($('openAllAnomaliesBtn')) $('openAllAnomaliesBtn').onclick = () => {
+      goView('history');
+      if (matchMedia('(max-width: 900px)').matches) {
+        $('mobFilterResetBtn').click();
+        $('mobHistorySearch').value = '';
+        $('mobHistorySearch').oninput();
+        mobileReviewOnly = false;
+        setMobileHistoryRange('all');
+      } else {
+        $('historyFrom').value = '';
+        $('historyTo').value = '';
+        $('historySearch').value = '';
+        renderHistory();
+      }
+    };
   }
 
   function focusHistoryTransaction(id){
     goView('history');
+    if (matchMedia('(max-width: 900px)').matches) return openTransactionDetailsSheet(id);
     $('historySearch').value=id;
     $('historyService').value='';
     $('historyClassification').value='';
@@ -1623,7 +1737,7 @@ import {
       const isUnclassified=t.classificationStatus==='unclassified';
       return `<tr class="history-record ${selected?'history-row-selected':''} ${isUnclassified?'unclassified-row':''}" data-history-id="${esc(t.id)}">
         <td class="history-select-col"><input class="history-check history-row-check" type="checkbox" data-history-select="${esc(t.id)}" ${selected?'checked':''} ${historyBulkSaving?'disabled':''} aria-label="تحديد ${esc(t.item || 'عملية')} ${esc(t.offer)}"></td>
-        <td class="history-date-cell"><time datetime="${esc(t.date)}">${esc(dateLabel(t.date))}</time></td>
+        <td class="history-date-cell"><time datetime="${esc(t.date)}">${esc(dateLabel(t.date))}</time><time class="history-recorded-time" datetime="${esc(t.createdAt)}" title="وقت إضافة العملية">${transactionRecordedTime(t)}</time></td>
         <td class="history-item-cell"><i aria-hidden="true" class="history-service-mark" style="--service-color:${serviceColor(t.item||'?')}"></i>${esc(t.item||'معاملة واردة')}${t.archived ? '<small class="history-archived-tag">مؤرشفة</small>' : ''}</td>
         <td class="history-offer-cell">${esc(t.offer||'بانتظار التصنيف')}</td>
         <td class="money history-qty-cell">${t.quantity}</td>
@@ -1660,6 +1774,7 @@ import {
     $('historySortSelect').value = sortValue;
     $$('#historyTable th[data-sort]').forEach(th=>{th.classList.toggle('sort-asc',historySort.key===th.dataset.sort&&historySort.dir==='asc');th.classList.toggle('sort-desc',historySort.key===th.dataset.sort&&historySort.dir==='desc');});
     renderHistoryBulkBar(all);renderHistoryPagination(all.length);
+    renderMobileHistory();
   }
 
   function openClassifyDialog(txId) {
@@ -1684,6 +1799,7 @@ import {
       </div>
       <dl class="tx-detail-meta">
         <div><dt>التاريخ</dt><dd>${esc(fullDateLabel(t.date))}</dd></div>
+        <div><dt>وقت إضافة العملية</dt><dd>${transactionRecordedTime(t) || '—'}</dd></div>
         <div><dt>الكمية</dt><dd>${f.quantity}</dd></div>
         <div><dt>الداخل لكل وحدة</dt><dd>${fmt(t.paid)} ج.م</dd></div>
         <div><dt>التكلفة لكل وحدة</dt><dd>${needsReview?'—':fmt(t.deducted)+' ج.م'}</dd></div>
@@ -1762,10 +1878,10 @@ import {
     return true;
   }
 
-  async function applyBulkHistoryDate(){
+  async function applyBulkHistoryDate(dateInput = $('historyBulkDate')){
     if(historyBulkSaving||quickCartSaving||manualSaving||amountSaving)return;
     cleanHistorySelection();
-    const target=$('historyBulkDate').value;
+    const target=dateInput.value;
     const selected=state.transactions.filter(t=>historySelected.has(t.id));
     if(!selected.length)return toast('حدد عملية واحدة على الأقل.','error');
     if(!target)return toast('اختار التاريخ الجديد.','error');
@@ -2822,14 +2938,21 @@ import {
     document.addEventListener('keydown',e=>{
       if(e.key!=='Enter'||!(e.ctrlKey||e.metaKey)||e.repeat||!$('view-add').classList.contains('active')||document.querySelector('dialog[open]'))return;
       e.preventDefault();
+      if (matchMedia('(max-width: 900px)').matches) {
+        if (mobileInputTab === 'cart') saveMobileCart();
+        if (mobileInputTab === 'manual') $('mobManualForm').requestSubmit();
+        if (mobileInputTab === 'amount') $('mobSaveAmountOnlyBtn').click();
+        return;
+      }
       if(cashierTab==='cart') saveQuickTransaction();
       if(cashierTab==='manual') $('manualForm').requestSubmit();
       if(cashierTab==='amount') $('cashierAmountForm').requestSubmit();
     });
     bindManualEntry();
+    bindManualEntry('mobManual');
     bindCashierControls();
     $('pasteWalletBtn').onclick=async()=>{try{$('walletMessages').value=await navigator.clipboard.readText();analyzeWallet()}catch{toast('المتصفح منع القراءة التلقائية. الصق يدويًا داخل المربع.','error')}};
-    $('analyzeWalletBtn').onclick=analyzeWallet;$('importWalletRowsBtn').onclick=importWalletRows;
+    $('analyzeWalletBtn').onclick=()=>analyzeWallet();$('importWalletRowsBtn').onclick=importWalletRows;
     bindHistoryControls();
     $('reportFrom').onchange=renderReports;$('reportTo').onchange=renderReports;$('exportExcelBtn').onclick=()=>exportExcel();
     $$('.settings-tab').forEach(b=>b.onclick=()=>setSettingsTab(b.dataset.tab));
@@ -2862,6 +2985,7 @@ import {
 
     // Initialize flagship mobile event listeners
     bindShellEvents();
+    bindMobileWorkspace();
   }
 
   function bindCashierControls() {
@@ -2890,14 +3014,7 @@ import {
       saveState('quick-service-filter').catch(() => {});
       renderRecentPresets();
     };
-    chips.addEventListener('scroll', updateServiceArrows, { passive: true });
-    new ResizeObserver(updateServiceArrows).observe(chips);
-    const scrollChips = direction => chips.scrollBy({
-      left: direction * Math.max(100, chips.clientWidth * .8),
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-    });
-    $('cashierServiceStart').onclick = () => scrollChips(1);
-    $('cashierServiceEnd').onclick = () => scrollChips(-1);
+    bindServiceRail('cashierServiceChips', 'cashierServiceStart', 'cashierServiceEnd');
     $('cashierSort').onchange = () => setPresetSortOrder($('cashierSort').value);
     $('bulkPresetModeBtn').onclick = () => toggleBulkPresetMode();
     $('cashierFavoriteFilter').onclick = () => {
@@ -2954,7 +3071,7 @@ import {
     $('historySelectFilteredBtn').onclick=()=>setHistorySelection(historyFiltered().map(row=>row.id));
     $('historySelectAllBtn').onclick=()=>setHistorySelection(state.transactions.filter(row=>$('showArchived').checked||!row.archived).map(row=>row.id));
     $('historyClearSelectionBtn').onclick=()=>{ if(!historyBulkSaving){historySelected.clear();renderHistory();} };
-    $('historyApplyDateBtn').onclick=applyBulkHistoryDate;
+    $('historyApplyDateBtn').onclick=()=>applyBulkHistoryDate();
     $('historySelectionJump').onclick=()=>$('historyBulkBar').scrollIntoView({block:'start'});
     new IntersectionObserver(([entry])=>{
       $('historySelectionJump').classList.toggle('visible', !entry.isIntersecting);
@@ -2999,6 +3116,8 @@ import {
     sheet.classList.remove('hidden');
     document.body.classList.add('mob-sheet-open');
     if (sheetId === 'sheetAccount') updateMobileAccountSheet();
+    if (sheetId === 'sheetMobileCart') renderMobileCartList();
+    if (sheetId === 'sheetHistoryFilter') populateMobileFilterServices();
   }
 
   function closeMobileSheet(sheetId) {
@@ -3126,6 +3245,808 @@ import {
   // ============================================================
   // Mobile Cashier & Input Suite State & Methods
   // ============================================================
+  let mobileInputTab = 'cart';
+  let mobileCartService = null;
+  let mobileCartBulkMode = false;
+  const mobileCartBulkSelection = new Set();
+
+  function setMobileInputTab(tab) {
+    mobileInputTab = tab;
+    for (const button of $$('[data-mob-input-tab]')) {
+      const active = button.dataset.mobInputTab === tab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      $(button.getAttribute('aria-controls')).classList.toggle('hidden', !active);
+    }
+    if (tab === 'cart') requestAnimationFrame(() => renderMobileCashier());
+    updateCartSummary();
+  }
+
+  async function saveMobileCart() {
+    if (quickCartSaving || manualSaving || amountSaving || historyBulkSaving || !quickCart.length) return;
+    const date = $('mobCartBatchDate'), note = $('mobCartBatchNote');
+    if ($('sheetMobileCart').classList.contains('hidden')) {
+      renderMobileCartList();
+      if (!date.checkValidity() || $$('#mobCartItemsList input').some(input => !input.checkValidity())) {
+        openMobileSheet('sheetMobileCart');
+      }
+    }
+    if (!date.reportValidity()) return;
+    for (const input of $$('#mobCartItemsList input')) if (!input.reportValidity()) return;
+    if (await saveCartBatch(date.value, note.value.trim())) {
+      note.value = '';
+      $('mobCartPresetSearch').value = '';
+      $('mobCartPresetSearch').oninput();
+      closeMobileSheet('sheetMobileCart');
+      renderMobileCashier();
+    }
+  }
+
+  const mobileSelectableTransactions = () => state.transactions.filter(row => $('mobFilterArchived').checked || !row.archived);
+
+  function renderMobileHistoryBulkBar(filtered) {
+    const count = historySelected.size;
+    const allCount = mobileSelectableTransactions().length;
+    const toggle = $('mobHistorySelectBtn');
+    toggle.textContent = historySelectionMode ? 'إنهاء التحديد' : '☑ تحديد';
+    toggle.setAttribute('aria-pressed', String(historySelectionMode));
+    toggle.disabled = historyBulkSaving;
+    $('mobHistoryBulkBar').classList.toggle('hidden', !historySelectionMode);
+    $('mobTxList').classList.toggle('selecting', historySelectionMode);
+    $('mobHistoryBulkCount').textContent = `${count} عملية محددة`;
+    $('mobHistorySelectFilteredBtn').textContent = `تحديد نتائج الفلتر (${filtered.length})`;
+    $('mobHistorySelectAllBtn').textContent = `تحديد كل السجل (${allCount})`;
+    $('mobHistorySelectFilteredBtn').disabled = historyBulkSaving || !filtered.length;
+    $('mobHistorySelectAllBtn').disabled = historyBulkSaving || !allCount;
+    $('mobHistoryClearBtn').disabled = historyBulkSaving || !count;
+    const date = $('mobHistoryBulkDate');
+    date.value ||= todayISO();
+    date.disabled = historyBulkSaving;
+    $('mobHistoryApplyDateBtn').textContent = historyBulkSaving ? 'جارٍ تغيير التاريخ…' : 'نقل للتاريخ';
+    $('mobHistoryApplyDateBtn').disabled = historyBulkSaving || !count;
+  }
+
+  function resetMobileWorkspace() {
+    closeAllMobileSheets();
+    mobileCartService = null;
+    mobileCartBulkMode = false;
+    mobileCartBulkSelection.clear();
+    mobileHistorySearch = '';
+    mobileReviewOnly = false;
+    mobileHistoryLimit = 100;
+    for (const id of ['mobCartPresetSearch', 'mobCartBatchDate', 'mobCartBatchNote', 'mobAmountOnlyInput', 'mobAmountOnlyNote', 'mobWalletMessages', 'mobHistorySearch', 'mobFilterFrom', 'mobFilterTo', 'mobFilterService', 'mobHistoryBulkDate']) $(id).value = '';
+    $('mobFilterArchived').checked = false;
+    $('mobCartSearchClear').classList.add('hidden');
+    $('mobCartPresetDropdown').classList.add('hidden');
+    $('mobHistorySearchClear').classList.add('hidden');
+    setMobileHistoryRange('today');
+  }
+
+  function bindMobileWorkspace() {
+    for (const button of $$('[data-mob-input-tab]')) button.onclick = () => setMobileInputTab(button.dataset.mobInputTab);
+    $('mobActionAddBtn').onclick = () => openCashier();
+    $('mobActionWalletBtn').onclick = () => openCashier('wallet');
+    $('mobActionAmountBtn').onclick = () => openCashier('amount');
+    $('mobActionExpenseBtn').onclick = () => openExpenseDialog('variable');
+    $('mobViewAllHistoryBtn').onclick = () => { mobileReviewOnly = false; goView('history'); };
+    $('mobUnclassActionBtn').onclick = () => {
+      for (const id of ['mobFilterFrom', 'mobFilterTo', 'mobFilterService', 'mobHistorySearch']) $(id).value = '';
+      mobileHistorySearch = '';
+      $('mobHistorySearchClear').classList.add('hidden');
+      mobileReviewOnly = true;
+      setMobileHistoryRange('all');
+      goView('history');
+    };
+    $('mobileAddView').addEventListener('keydown', event => {
+      const button = event.target.closest('[data-mob-input-tab]');
+      if (!button || !['ArrowRight', 'ArrowLeft'].includes(event.key)) return;
+      event.preventDefault();
+      const tabs = $$('[data-mob-input-tab]');
+      const offset = event.key === 'ArrowLeft' ? 1 : tabs.length - 1;
+      const next = tabs[(tabs.indexOf(button) + offset) % tabs.length];
+      setMobileInputTab(next.dataset.mobInputTab);
+      next.focus();
+    });
+    for (const id of ['mobAddOpenCartTopBtn', 'mobOpenCartSheetBtn', 'mobFloatingCartTrigger']) {
+      $(id).onclick = () => { if (!quickCartSaving) openMobileSheet('sheetMobileCart'); };
+    }
+    $('mobQuickSaveCartBtn').onclick = saveMobileCart;
+    $('mobSaveCartSheetBtn').onclick = saveMobileCart;
+    $('mobClearCartSheetBtn').onclick = () => {
+      if (quickCartSaving || !quickCart.length || !confirm('هل تريد تفريغ كل العناصر من السلة؟')) return;
+      quickCart = [];
+      renderQuickCart();
+      syncOfferCartCounts();
+      closeMobileSheet('sheetMobileCart');
+    };
+    bindServiceRail('mobCartServiceChips', 'mobServiceRight', 'mobServiceLeft');
+    $('mobCartServiceChips').onclick = event => {
+      const chip = event.target.closest('[data-mob-service]');
+      if (!chip || quickCartSaving) return;
+      mobileCartService = chip.dataset.mobService;
+      renderMobileCashier();
+    };
+    const search = $('mobCartPresetSearch');
+    const clearSearch = $('mobCartSearchClear');
+    const matchesBox = $('mobCartPresetDropdown');
+    search.oninput = () => {
+      clearSearch.classList.toggle('hidden', !search.value);
+      const query = normalizePresetText(search.value);
+      const matches = query ? sortedPresets().filter(preset => presetMatchesQuery(preset, query)).slice(0, 8) : [];
+      matchesBox.innerHTML = matches.map(preset =>
+        `<button type="button" class="mob-preset-option" data-preset-id="${esc(preset.id)}">
+          <div><b>${esc(preset.item)} — ${esc(preset.offer)}</b>
+            <small>المصروف ${fmt(preset.deducted)} EGP</small></div>
+          <span class="mob-preset-option-price">${fmt(preset.paid)} EGP</span>
+        </button>`).join('');
+      matchesBox.classList.toggle('hidden', !matches.length || quickCartSaving);
+      renderMobileCashier();
+    };
+    clearSearch.onclick = () => { search.value = ''; search.oninput(); search.focus(); };
+    matchesBox.onclick = event => {
+      const offer = event.target.closest('[data-preset-id]');
+      if (!offer || quickCartSaving) return;
+      addToQuickCart(offer.dataset.presetId);
+      search.value = '';
+      search.oninput();
+      search.focus({ preventScroll: true });
+    };
+    search.onkeydown = event => { if (event.key === 'Escape') matchesBox.classList.add('hidden'); };
+    document.addEventListener('click', event => {
+      if (!event.target.closest('#mobCartPresetDropdown, #mobCartPresetSearch')) matchesBox.classList.add('hidden');
+    });
+    $('mobCartSortSelect').onchange = event => setPresetSortOrder(event.target.value);
+    $('mobCartBulkModeBtn').onclick = () => {
+      mobileCartBulkMode = !mobileCartBulkMode;
+      if (!mobileCartBulkMode) mobileCartBulkSelection.clear();
+      renderMobileCashier();
+    };
+    $('mobClearBulkBtn').onclick = () => { mobileCartBulkSelection.clear(); renderMobileCashier(); };
+    $('mobAddBulkBtn').onclick = () => {
+      if (quickCartSaving) return;
+      for (const id of mobileCartBulkSelection) addToQuickCart(id, false);
+      mobileCartBulkSelection.clear();
+      mobileCartBulkMode = false;
+      renderQuickCart();
+      renderMobileCashier();
+    };
+    $('mobCartManageBtn').onclick = () => { goView('settings'); setSettingsTab('presets'); };
+    $('mobPasteWalletBtn').onclick = async () => {
+      try { $('mobWalletMessages').value = await navigator.clipboard.readText(); analyzeWallet('mobWalletMessages'); }
+      catch { toast('تعذر قراءة الحافظة تلقائيًا. الصق الرسائل يدويًا في المربع.', 'error'); }
+    };
+    $('mobAnalyzeWalletBtn').onclick = () => analyzeWallet('mobWalletMessages');
+    $('mobImportWalletRowsBtn').onclick = async () => {
+      if (await importWalletRows()) {
+        $('mobWalletMessages').value = '';
+        walletParsed = [];
+        renderWalletPreview();
+        mobileReviewOnly = false;
+        setMobileHistoryRange('all');
+        goView('history');
+      }
+    };
+    $('mobSaveAmountOnlyBtn').onclick = event => saveAmountOnly(event, true);
+
+    const openCard = event => {
+      const card = event.target.closest('[data-tx-id]');
+      if (!card || event.target.closest('input') || historyBulkSaving) return;
+      const id = card.dataset.txId;
+      if (card.closest('#mobTxList') && historySelectionMode) setHistorySelection([id], !historySelected.has(id));
+      else openTransactionDetailsSheet(id);
+    };
+    for (const id of ['mobRecentList', 'mobTxList']) {
+      $(id).onclick = openCard;
+      $(id).onkeydown = event => {
+        if (event.target.matches('[data-tx-id][role="button"]') && ['Enter', ' '].includes(event.key)) {
+          event.preventDefault();
+          openCard(event);
+        }
+      };
+    }
+    $('mobTxList').onchange = event => {
+      const id = event.target.dataset.mobileHistorySelect;
+      if (!id) return;
+      setHistorySelection([id], event.target.checked);
+      $$('#mobTxList input').find(input => input.dataset.mobileHistorySelect === id)?.focus({preventScroll:true});
+    };
+    for (const button of $$('[data-mob-range]')) {
+      button.onclick = () => {
+        mobileReviewOnly = false;
+        $('mobFilterFrom').value = '';
+        $('mobFilterTo').value = '';
+        setMobileHistoryRange(button.dataset.mobRange);
+      };
+    }
+    const historySearch = $('mobHistorySearch');
+    const clearHistorySearch = $('mobHistorySearchClear');
+    historySearch.oninput = () => {
+      mobileHistorySearch = historySearch.value;
+      mobileHistoryLimit = 100;
+      clearHistorySearch.classList.toggle('hidden', !mobileHistorySearch);
+      renderMobileHistory();
+    };
+    clearHistorySearch.onclick = () => { historySearch.value = ''; historySearch.oninput(); historySearch.focus(); };
+    $('mobHistoryFilterBtn').onclick = () => openMobileSheet('sheetHistoryFilter');
+    $('mobFilterApplyBtn').onclick = () => {
+      closeMobileSheet('sheetHistoryFilter');
+      mobileHistoryLimit = 100;
+      renderMobileHistory();
+    };
+    $('mobFilterResetBtn').onclick = () => {
+      for (const id of ['mobFilterFrom', 'mobFilterTo', 'mobFilterService']) $(id).value = '';
+      $('mobFilterArchived').checked = false;
+      $('mobFilterApplyBtn').click();
+    };
+    $('mobHistoryMoreBtn').onclick = () => { mobileHistoryLimit += 100; renderMobileHistory(); };
+    $('mobHistorySelectBtn').onclick = () => setHistorySelectionMode();
+    $('mobHistorySelectFilteredBtn').onclick = () => setHistorySelection(getMobileFilteredHistory().map(row => row.id));
+    $('mobHistorySelectAllBtn').onclick = () => setHistorySelection(mobileSelectableTransactions().map(row => row.id));
+    $('mobHistoryClearBtn').onclick = () => setHistorySelectionMode(false);
+    $('mobHistoryApplyDateBtn').onclick = () => applyBulkHistoryDate($('mobHistoryBulkDate'));
+    matchMedia('(max-width: 900px)').addEventListener('change', event => {
+      if (event.matches) { renderMobileHistory(); renderMobileCashier(); }
+      else closeAllMobileSheets();
+    });
+  }
+
+  function renderMobileToday() {
+    const heroProfit = $('mobHeroProfit');
+    if (!heroProfit) return;
+
+    const t = todayISO();
+    const y = localDateISO(addDays(new Date(), -1));
+    const s = statsForRange(t, t);
+    const sy = statsForRange(y, y);
+
+    heroProfit.textContent = fmtSmart(s.profit);
+    $('mobDateLabel').textContent = fullDateLabel(t);
+
+    const deltaEl = $('mobHeroDelta');
+    if (deltaEl) {
+      if (!sy.profit) {
+        deltaEl.textContent = s.profit ? 'أرباح نشاط اليوم' : 'لا توجد عمليات اليوم';
+        deltaEl.className = 'mob-hero-delta neutral';
+      } else {
+        const pct = ((s.profit - sy.profit) / Math.abs(sy.profit)) * 100;
+        const good = pct >= 0;
+        deltaEl.textContent = `${pct >= 0 ? '+' : ''}${fmt(pct, 1)}% عن أرباح أمس`;
+        deltaEl.className = `mob-hero-delta ${good ? 'up' : 'down'}`;
+      }
+    }
+
+    const incEl = $('mobIncomeVal');
+    const costEl = $('mobCostVal');
+    const cntEl = $('mobCountVal');
+    if (incEl) incEl.textContent = fmtSmart(s.income);
+    if (costEl) costEl.textContent = fmtSmart(s.cost);
+    if (cntEl) cntEl.textContent = s.count;
+
+    const unclassified = getUnclassifiedTransactions();
+    const unclassCard = $('mobUnclassifiedBanner');
+    const unclassCount = $('mobUnclassText');
+    if (unclassCard) {
+      if (unclassified.length > 0) {
+        unclassCard.classList.remove('hidden');
+        if (unclassCount) unclassCount.textContent = `${unclassified.length} معاملة تحتاج تصنيف`;
+      } else {
+        unclassCard.classList.add('hidden');
+      }
+    }
+
+    const todayRows = s.rows;
+    const recentList = $('mobRecentList');
+    if (recentList) {
+      if (!todayRows.length) {
+        recentList.innerHTML = '<div class="mob-empty-state">لا توجد عمليات اليوم</div>';
+      } else {
+        const displayRows = [...todayRows].reverse().slice(0, 6);
+        recentList.innerHTML = displayRows.map(renderMobileTxCard).join('');
+      }
+    }
+  }
+
+  function renderMobileTxCard(t, selectable = false) {
+    const q = qty(t.quantity);
+    const inc = num(t.paid) * q;
+    const cost = num(t.deducted) * q;
+    const profit = inc - cost;
+    const timeStr = transactionRecordedTime(t);
+    const dateFormatted = t.date ? new Date(t.date + 'T12:00:00').toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) : '';
+    const isUnclass = t.classificationStatus === 'unclassified';
+    const isLoss = profit < 0;
+
+    return `
+      <div class="mob-tx-row mob-tx-card ${isUnclass ? 'unclassified' : ''}" data-tx-id="${esc(t.id)}" ${selectable ? '' : 'role="button" tabindex="0"'}>
+        ${selectable ? `<input class="history-check mob-history-check" type="checkbox" data-mobile-history-select="${esc(t.id)}" aria-label="تحديد ${esc(t.item || 'عملية')} ${esc(t.offer)}" ${historySelected.has(t.id) ? 'checked' : ''} ${historyBulkSaving ? 'disabled' : ''}>` : ''}
+        <!-- الصف الأول: الخدمة والعرض (يمين) | المبلغ المدفوع (يسار) -->
+        <div class="mob-table-row-line line-1">
+          <div class="mob-row-cell-main">
+            <strong class="mob-row-title">${esc(t.item || 'معاملة')}</strong>
+            ${t.offer ? `<span class="mob-row-offer">${esc(t.offer)}</span>` : ''}
+            ${q > 1 ? `<span class="mob-row-qty">×${q}</span>` : ''}
+          </div>
+          <div class="mob-row-cell-val">
+            <span class="mob-row-paid">${fmtSmart(inc)} <small>EGP</small></span>
+          </div>
+        </div>
+
+        <!-- الصف الثاني: التاريخ والوقت والمصدر والملاحظة (يمين) | صافي الربح (يسار) -->
+        <div class="mob-table-row-line line-2">
+          <div class="mob-row-cell-meta">
+            <span class="mob-row-date">${dateFormatted}${timeStr ? ` · ${timeStr}` : ''}</span>
+            ${t.source ? `<span class="mob-row-source">${esc(t.source)}</span>` : ''}
+            ${t.note ? `<span class="mob-row-note" title="${esc(t.note)}">📝 ${esc(t.note)}</span>` : ''}
+            ${isUnclass ? `<span class="mob-row-unclass">غير مصنف</span>` : ''}
+          </div>
+          <div class="mob-row-cell-profit">
+            <span class="mob-row-profit ${isLoss ? 'loss' : 'gain'}">
+              ${profit >= 0 ? '+' : ''}${fmtSmart(profit)} EGP
+            </span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  let mobileHistoryRange = 'today';
+  let mobileHistorySearch = '';
+  let mobileReviewOnly = false;
+  let mobileHistoryLimit = 100;
+
+  function setMobileHistoryRange(range) {
+    mobileHistoryRange = range;
+    mobileHistoryLimit = 100;
+    $$('.mob-history-chips button').forEach(b => b.classList.toggle('active', b.dataset.mobRange === range));
+    renderMobileHistory();
+  }
+
+  function getMobileFilteredHistory() {
+    let from = '', to = '';
+    const t = todayISO();
+    if (mobileHistoryRange === 'today') {
+      from = t; to = t;
+    } else if (mobileHistoryRange === 'yesterday') {
+      const y = localDateISO(addDays(new Date(), -1));
+      from = y; to = y;
+    } else if (mobileHistoryRange === '7d') {
+      from = localDateISO(addDays(new Date(), -6));
+      to = t;
+    } else if (mobileHistoryRange === 'month') {
+      const now = new Date();
+      from = localDateISO(new Date(now.getFullYear(), now.getMonth(), 1));
+      to = t;
+    }
+
+    const customFrom = $('mobFilterFrom')?.value;
+    const customTo = $('mobFilterTo')?.value;
+    if (customFrom || customTo) {
+      from = customFrom;
+      to = customTo;
+    }
+
+    const terms = normalizePresetText(mobileHistorySearch).split(' ').filter(Boolean);
+    const serviceFilter = $('mobFilterService')?.value || '';
+    const showArchived = $('mobFilterArchived')?.checked || false;
+
+    return state.transactions.filter(tx => {
+      if (!showArchived && tx.archived) return false;
+      if (mobileReviewOnly && tx.classificationStatus !== 'unclassified') return false;
+      if (from && tx.date < from) return false;
+      if (to && tx.date > to) return false;
+      if (serviceFilter && tx.item !== serviceFilter) return false;
+      if (terms.length) {
+        const text = normalizePresetText(`${tx.item} ${tx.offer} ${tx.note} ${tx.source} ${tx.paid} ${tx.externalRef}`);
+        if (!terms.every(term => text.includes(term))) return false;
+      }
+      return true;
+    }).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  function renderMobileHistory() {
+    if (!matchMedia('(max-width: 900px)').matches || !$('view-history').classList.contains('active')) return;
+    const listEl = $('mobTxList');
+    if (!listEl) return;
+
+    const filtered = getMobileFilteredHistory();
+    renderMobileHistoryBulkBar(filtered);
+    $('mobHistoryMoreBtn').classList.toggle('hidden', filtered.length <= mobileHistoryLimit);
+    const summaryText = $('mobHistorySummaryText');
+    const countText = $('mobHistoryCountText');
+    const emptyState = $('mobNoHistoryState');
+    const tableHeader = $('mobTableHeader');
+
+    const totalProfit = filtered.reduce((acc, t) => {
+      const fin = txFinancials(t);
+      return acc + fin.profit;
+    }, 0);
+
+    if (summaryText) summaryText.textContent = `صافي الأرباح: ${fmtSmart(totalProfit)} EGP`;
+    if (countText) countText.textContent = `${filtered.length} عملية`;
+
+    let activeFilterCount = 0;
+    if ($('mobFilterFrom')?.value || $('mobFilterTo')?.value) activeFilterCount++;
+    if ($('mobFilterService')?.value) activeFilterCount++;
+    if ($('mobFilterArchived')?.checked) activeFilterCount++;
+    const badge = $('mobActiveFilterBadge');
+    if (badge) {
+      if (activeFilterCount > 0) {
+        badge.textContent = activeFilterCount;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    if (!filtered.length) {
+      listEl.innerHTML = '';
+      if (emptyState) emptyState.classList.remove('hidden');
+      if (tableHeader) tableHeader.classList.add('hidden');
+    } else {
+      if (emptyState) emptyState.classList.add('hidden');
+      if (tableHeader) tableHeader.classList.remove('hidden');
+      listEl.innerHTML = filtered.slice(0, mobileHistoryLimit).map(row => renderMobileTxCard(row, historySelectionMode)).join('');
+    }
+  }
+
+  function populateMobileFilterServices() {
+    const select = $('mobFilterService');
+    if (!select) return;
+    const services = Array.from(new Set(state.transactions.map(t => t.item).filter(Boolean))).sort();
+    const current = select.value;
+    select.innerHTML = '<option value="">كل الخدمات</option>' +
+      services.map(s => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  }
+
+  function openTransactionDetailsSheet(txId) {
+    const tx = state.transactions.find(t => t.id === txId);
+    if (!tx) return;
+
+    const body = $('mobTxDetailsBody');
+    const statusKicker = $('mobTxDetailsStatus');
+    if (statusKicker) {
+      statusKicker.textContent = tx.archived ? 'عملية مؤرشفة' : (tx.classificationStatus === 'unclassified' ? 'تحتاج مراجعة وتصنيف' : 'تفاصيل العملية');
+    }
+
+    const q = qty(tx.quantity);
+    const inc = num(tx.paid) * q;
+    const cost = num(tx.deducted) * q;
+    const profit = inc - cost;
+    const isLoss = profit < 0;
+
+    if (body) {
+      body.innerHTML = `
+        <div class="mob-detail-header-card">
+          <div class="mob-detail-title-group">
+            <span class="mob-detail-item-tag">${esc(tx.item || 'معاملة')}</span>
+            <h4>${esc(tx.offer || '—')}</h4>
+          </div>
+          <div class="mob-detail-profit-badge ${isLoss ? 'loss' : 'gain'}">
+            <span>الربح الصافي</span>
+            <strong>${profit >= 0 ? '+' : ''}${fmtSmart(profit)} EGP</strong>
+          </div>
+        </div>
+
+        <div class="mob-detail-kpi-grid">
+          <div class="mob-detail-kpi in">
+            <span>الداخل الإجمالي</span>
+            <strong>${fmtSmart(inc)} EGP</strong>
+            <small>${q > 1 ? `(${fmtSmart(tx.paid)} × ${q})` : 'مبلغ الاستلام'}</small>
+          </div>
+          <div class="mob-detail-kpi out">
+            <span>المصروف الإجمالي</span>
+            <strong>${fmtSmart(cost)} EGP</strong>
+            <small>${q > 1 ? `(${fmtSmart(tx.deducted)} × ${q})` : 'تكلفة الشحن'}</small>
+          </div>
+        </div>
+
+        <div class="mob-detail-meta-list">
+          <div class="mob-detail-row">
+            <span>التاريخ والوقت</span>
+            <strong>${esc(tx.date || '—')}${tx.createdAt ? ` · ${transactionRecordedTime(tx)}` : ''}</strong>
+          </div>
+          ${tx.source ? `
+          <div class="mob-detail-row">
+            <span>مصدر العملية</span>
+            <strong>${esc(tx.source)}</strong>
+          </div>` : ''}
+          ${tx.externalRef ? `
+          <div class="mob-detail-row">
+            <span>مرجع فودافون كاش</span>
+            <code class="ltr">${esc(tx.externalRef)}</code>
+          </div>` : ''}
+          ${tx.note ? `
+          <div class="mob-detail-row vertical">
+            <span>ملاحظات</span>
+            <p>${esc(tx.note)}</p>
+          </div>` : ''}
+        </div>
+
+        <div class="mob-detail-actions">
+          <button id="mobDetailEditBtn" class="btn btn-secondary" type="button">
+            ✏️ تعديل العملية
+          </button>
+          <button id="mobDetailArchiveBtn" class="btn btn-ghost" type="button">
+            ${tx.archived ? '↩ إلغاء الأرشفة' : '📦 أرشفة'}
+          </button>
+          <button id="mobDetailDeleteBtn" class="btn btn-danger-soft" type="button">
+            🗑️ حذف
+          </button>
+        </div>
+      `;
+
+      const editBtn = body.querySelector('#mobDetailEditBtn');
+      const archiveBtn = body.querySelector('#mobDetailArchiveBtn');
+      const deleteBtn = body.querySelector('#mobDetailDeleteBtn');
+
+      if (editBtn) {
+        editBtn.onclick = () => {
+          closeMobileSheet('sheetTxDetails');
+          if (tx.classificationStatus === 'unclassified') openClassifyDialog(tx.id);
+          else openEditTransaction(tx.id);
+        };
+      }
+
+      archiveBtn.onclick = () => {
+        closeMobileSheet('sheetTxDetails');
+        toggleArchiveTransaction(tx.id);
+      };
+      deleteBtn.onclick = () => {
+        closeMobileSheet('sheetTxDetails');
+        deleteTransaction(tx.id);
+      };
+    }
+
+    openMobileSheet('sheetTxDetails');
+  }
+
+  function renderMobileCartList() {
+    const box = $('mobCartItemsList');
+    if (!box) return;
+    if (!quickCart.length) {
+      box.innerHTML = '<div class="empty-state" style="padding:24px 12px;text-align:center;"><span style="font-size:2rem;display:block;margin-bottom:8px;">🛒</span><b>سلة العمليات فارغة</b><p style="font-size:0.8rem;color:#94a3b8;margin:4px 0 0;">اضغط على أي باقة لإضافتها هنا وزيادة عدد شحناتها.</p></div>';
+      return;
+    }
+    box.innerHTML = quickCart.map(row => {
+      const lineCost = row.deducted * row.quantity;
+      const lineProfit = (row.paid - row.deducted) * row.quantity;
+      return `<div class="mob-cart-card" role="listitem" data-mob-cart-id="${esc(row.id)}">
+        <div class="mob-cart-card-top">
+          <span class="mob-service-pill" style="--service-color:${serviceColor(row.item)}">${esc(row.item)}</span>
+          <b class="mob-cart-offer">${esc(row.offer)}</b>
+          <button type="button" class="mob-cart-del-btn" data-mob-cart-action="remove" data-id="${esc(row.id)}" aria-label="حذف">✕</button>
+        </div>
+        <div class="mob-cart-card-middle">
+          <label class="mob-cart-price-field">
+            <span>الداخل / شحنة (EGP)</span>
+            <div class="mob-input-with-currency">
+              <input type="number" class="control ltr" data-mob-cart-action="price" data-id="${esc(row.id)}" min="0" step="0.01" value="${Number.isFinite(row.paid) ? row.paid : ''}" inputmode="decimal" required>
+              <small>EGP</small>
+            </div>
+          </label>
+          <div class="mob-cart-stepper">
+            <button type="button" data-mob-cart-action="minus" data-id="${esc(row.id)}" aria-label="تقليل" ${row.quantity<=1?'disabled':''}>−</button>
+            <span class="mob-cart-qty">${row.quantity}</span>
+            <button type="button" data-mob-cart-action="plus" data-id="${esc(row.id)}" aria-label="زيادة">＋</button>
+          </div>
+        </div>
+        <div class="mob-cart-card-bottom">
+          <small>المصروف: ${fmt(lineCost)} EGP</small>
+          <strong class="mob-cart-line-profit ${lineProfit<0?'negative':''}">الربح: ${lineProfit>=0?'+':''}${fmt(lineProfit)} EGP</strong>
+        </div>
+      </div>`;
+    }).join('');
+
+    if (quickCartSaving) box.querySelectorAll('input, button').forEach(control => control.disabled = true);
+
+    box.querySelectorAll('[data-mob-cart-action="minus"]').forEach(b => {
+      b.onclick = () => changeCartQty(b.dataset.id, -1);
+    });
+    box.querySelectorAll('[data-mob-cart-action="plus"]').forEach(b => {
+      b.onclick = () => changeCartQty(b.dataset.id, 1);
+    });
+    box.querySelectorAll('[data-mob-cart-action="remove"]').forEach(b => {
+      b.onclick = () => removeCartItem(b.dataset.id);
+    });
+    box.querySelectorAll('[data-mob-cart-action="price"]').forEach(input => {
+      input.oninput = () => {
+        const row = quickCart.find(r => r.id === input.dataset.id);
+        if (row) {
+          row.paid = input.valueAsNumber;
+          const desktopRow = $$('#quickCart [data-cart-id]').find(card => card.dataset.cartId === row.id);
+          if (desktopRow) {
+            desktopRow.querySelector('input').value = input.value;
+            desktopRow.querySelector('.cart-line-total b').textContent = fmt(row.paid * row.quantity);
+          }
+          updateCartSummary();
+          const card = input.closest('.mob-cart-card');
+          if (card) {
+            const lineProfit = (row.paid - row.deducted) * row.quantity;
+            const profitEl = card.querySelector('.mob-cart-line-profit');
+            if (profitEl) {
+              profitEl.textContent = `الربح: ${lineProfit>=0?'+':''}${fmt(lineProfit)} EGP`;
+              profitEl.classList.toggle('negative', lineProfit < 0);
+            }
+          }
+        }
+      };
+    });
+  }
+
+  function renderMobileWalletPreview() {
+    const wrap = $('mobWalletPreviewWrap');
+    const stats = $('mobWalletStats');
+    const list = $('mobWalletPreviewList');
+    if (!wrap || !list) return;
+
+    if (!walletParsed.length) {
+      wrap.classList.add('hidden');
+      if (stats) stats.classList.add('hidden');
+      return;
+    }
+
+    const existing = new Set(state.transactions.map(t => t.externalRef).filter(Boolean));
+    const fresh = walletParsed.filter(x => !existing.has(x.ref));
+    const total = walletParsed.reduce((s, x) => s + x.amount, 0);
+    const high = walletParsed.filter(x => x.confidence >= 75).length;
+    const review = walletParsed.filter(x => x.confidence < 55).length;
+
+    if (stats) {
+      stats.innerHTML = `<span class="stat-chip">الرسائل: <b>${walletParsed.length}</b></span>
+        <span class="stat-chip">الجديدة: <b>${fresh.length}</b></span>
+        <span class="stat-chip ai-chip">اقتراح قوي: <b>${high}</b></span>
+        <span class="stat-chip ${review ? 'warn-chip' : ''}">تحتاج مراجعة: <b>${review}</b></span>
+        <span class="stat-chip">إجمالي المستلم: <b>${fmt(total)} EGP</b></span>`;
+      stats.classList.remove('hidden');
+    }
+
+    const countChip = $('mobWalletItemsCount');
+    if (countChip) countChip.textContent = `${walletParsed.length} عملية`;
+
+    list.innerHTML = walletParsed.map((x, i) => {
+      const p = state.presets.find(z => z.id === x.presetId);
+      const duplicate = existing.has(x.ref);
+      const profit = p ? x.amount - num(p.deducted) : 0;
+      const level = x.confidence >= 75 ? 'high' : x.confidence >= 55 ? 'medium' : 'low';
+      return `<div class="mob-wallet-tx-card" style="opacity:${duplicate ? 0.6 : 1}">
+        <div class="mob-wallet-tx-top">
+          <div>
+            <div class="mob-wallet-sender">${esc(x.name || x.sender || 'مرسل غير معروف')}</div>
+            <small style="font-size:0.7rem;color:#94a3b8;">${esc(dateLabel(x.date))} · ${esc(x.time || '')}</small>
+          </div>
+          <div class="mob-wallet-amount">${fmt(x.amount)} EGP</div>
+        </div>
+        <div class="mob-wallet-match-box">
+          <div class="ai-confidence ${level}"><span>MOX Smart</span> <b>${x.confidence}%</b></div>
+          <span class="pill ${duplicate ? 'danger-pill' : (x.confidence < 55 ? 'review-pill' : '')}">${duplicate ? 'مكرر' : (x.confidence < 55 ? 'راجع' : 'جديد')}</span>
+        </div>
+        <select class="control mob-wallet-preset-select" data-i="${i}">
+          <option value="">— بدون ربط بعرض (مبلغ فقط) —</option>
+          ${sortedPresets().map(y => `<option value="${esc(y.id)}" ${y.id === x.presetId ? 'selected' : ''}>${esc(y.item)} — ${esc(y.offer)} (${fmt(y.paid)} EGP)</option>`).join('')}
+        </select>
+        <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:#94a3b8;padding-top:4px;">
+          <span>المصروف: ${p ? fmt(p.deducted) : '0'} EGP</span>
+          <strong style="color:#4ade80;">الربح: +${p ? fmt(profit) : fmt(x.amount)} EGP</strong>
+        </div>
+      </div>`;
+    }).join('');
+
+    wrap.classList.remove('hidden');
+
+    list.querySelectorAll('.mob-wallet-preset-select').forEach(sel => {
+      sel.onchange = () => {
+        walletParsed[+sel.dataset.i].presetId = sel.value;
+        renderMobileWalletPreview();
+      };
+    });
+  }
+
+  function renderMobileCashier() {
+    if (!matchMedia('(max-width: 900px)').matches) return;
+    const grid = $('mobCartPresetsGrid');
+    if (!grid) return;
+    const mobSortSelect = $('mobCartSortSelect');
+    if (mobSortSelect) mobSortSelect.value = state.settings.presetSortOrder || 'natural-asc';
+    const all = sortedPresets();
+    const counts = new Map();
+    for (const { item } of all) if (item) counts.set(item, (counts.get(item) || 0) + 1);
+    const defaultService = [...counts.keys()].find(name => /^(ببجي (موبايل|موبيل)|pubg mobile)$/.test(normalizePresetText(name)));
+    const service = mobileCartService ?? defaultService ?? '';
+    const selectedService = counts.has(service) ? service : '';
+    const services = [['', all.length]];
+    if (defaultService) services.push([defaultService, counts.get(defaultService)]);
+    for (const entry of counts) if (entry[0] !== defaultService) services.push(entry);
+    const chips = $('mobCartServiceChips');
+    const signature = JSON.stringify(services);
+    if (chips.dataset.services !== signature) {
+      chips.dataset.services = signature;
+      chips.innerHTML = services.map(([name, count]) => `<button type="button" class="mob-chip" data-mob-service="${esc(name)}">
+        <span>${esc(name || 'كل الخدمات')}</span><small>${count}</small>
+      </button>`).join('');
+    }
+    for (const chip of chips.children) {
+      const active = chip.dataset.mobService === selectedService;
+      chip.classList.toggle('active', active);
+      chip.setAttribute('aria-pressed', String(active));
+      chip.disabled = quickCartSaving;
+    }
+    updateServiceArrows('mobCartServiceChips', 'mobServiceRight', 'mobServiceLeft');
+
+    const query = normalizePresetText($('mobCartPresetSearch').value);
+    const filtered = all.filter(preset => (!selectedService || preset.item === selectedService) && (!query || presetMatchesQuery(preset, query)));
+
+    // Update meta
+    const meta = $('mobCartFilterMeta');
+    if (meta) {
+      meta.textContent = `المعروض ${filtered.length} من ${all.length} عرض`;
+    }
+
+    // Bulk mode toggle & bar
+    const bulkBtn = $('mobCartBulkModeBtn');
+    if (bulkBtn) {
+      bulkBtn.setAttribute('aria-pressed', String(mobileCartBulkMode));
+      bulkBtn.textContent = mobileCartBulkMode ? 'إنهاء التحديد' : 'تحديد متعدد';
+    }
+    const bulkBar = $('mobCartBulkBar');
+    if (bulkBar) {
+      bulkBar.classList.toggle('hidden', !mobileCartBulkMode);
+      if (mobileCartBulkMode) {
+        const chosen = [...mobileCartBulkSelection].map(id => state.presets.find(p => p.id === id)).filter(Boolean);
+        if ($('mobCartBulkSummary')) $('mobCartBulkSummary').textContent = `${chosen.length} عرض محدد`;
+        if ($('mobAddBulkBtn')) $('mobAddBulkBtn').disabled = !chosen.length;
+      }
+    }
+
+    // Render presets grid
+    if (!filtered.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;padding:24px 12px;text-align:center;">لا توجد عروض مطابقة للبحث أو الفلتر.</div>';
+    } else {
+      grid.innerHTML = filtered.map(p => {
+        const cartItem = quickCart.find(r => r.id === p.id);
+        const count = cartItem ? cartItem.quantity : 0;
+        const selected = mobileCartBulkSelection.has(p.id);
+        const profit = num(p.paid) - num(p.deducted);
+        return `<button type="button" class="mob-preset-card ${count > 0 ? 'in-cart' : ''} ${selected ? 'bulk-selected' : ''}" data-preset-id="${esc(p.id)}" ${quickCartSaving ? 'disabled' : ''} ${mobileCartBulkMode ? `aria-pressed="${selected}"` : ''} style="--service-color:${serviceColor(p.item)}">
+          <div class="mob-preset-card-accent"></div>
+          <div>
+            <div class="mob-preset-card-top">
+              <span class="mob-preset-service-name">${esc(p.item)}</span>
+            </div>
+            <div class="mob-preset-offer-name">${esc(p.offer)}</div>
+          </div>
+          <div class="mob-preset-card-bottom">
+            <div class="mob-preset-prices">
+              <span class="mob-preset-paid-val">${fmt(p.paid)} EGP</span>
+              <span class="mob-preset-profit-tag ${profit < 0 ? 'negative' : ''}">ربح ${profit >= 0 ? '+' : ''}${fmt(profit)}</span>
+            </div>
+            <span class="mob-preset-cart-badge" aria-label="عدد الشحنات">${mobileCartBulkMode ? (selected ? '✓' : '＋') : (count || '＋')}</span>
+          </div>
+        </button>`;
+      }).join('');
+
+      grid.querySelectorAll('[data-preset-id]').forEach(card => {
+        card.onclick = () => {
+          const id = card.dataset.presetId;
+          if (mobileCartBulkMode) {
+            if (mobileCartBulkSelection.has(id)) mobileCartBulkSelection.delete(id);
+            else mobileCartBulkSelection.add(id);
+            renderMobileCashier();
+            [...grid.children].find(button => button.dataset.presetId === id)?.focus({ preventScroll: true });
+          } else {
+            addToQuickCart(id);
+            const badge = card.querySelector('.mob-preset-cart-badge');
+            if (badge && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              badge.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 200 });
+            }
+          }
+        };
+      });
+    }
+
+    updateCartSummary();
+  }
+
   function bindShellEvents() {
     $('mobileHeaderUserBtn').onclick = () => openMobileSheet('sheetAccount');
     $('mobileHeaderSyncBtn').onclick = () => openMobileSheet('sheetAccount');
@@ -3162,7 +4083,7 @@ import {
         if (target === 'wallet') return openCashier('wallet');
         if (target === 'smart') {
           goView('today');
-          requestAnimationFrame(() => $('dashboardSmart').scrollIntoView({ block: 'start' }));
+          $('view-today').classList.add('mobile-smart-view');
           return;
         }
         goView('settings');
@@ -3185,6 +4106,8 @@ import {
       if (databaseName !== DB_NAME) {
         $('manualForm').reset();
         $('cashierAmountForm').reset();
+        $('mobManualForm').reset();
+        resetMobileWorkspace();
         manualSavePreferenceBeforeCopy=null;
         quickCart=[];
         cashierFavoritesOnly=false;
@@ -3380,7 +4303,10 @@ import {
       renderReportRangeButtons();
       reportRangeQuick('month');
       const launchCashier = matchMedia('(max-width: 900px), (hover: none) and (pointer: coarse)').matches;
-      if(launchCashier) setCashierTab('cart');
+      if (launchCashier) {
+        setCashierTab('cart');
+        setMobileInputTab('cart');
+      }
       goView(location.hash === '#mox1' ? 'mox1' : launchCashier ? 'add' : state.settings.lastView || 'today');
 
       // Date pill.

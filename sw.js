@@ -1,4 +1,4 @@
-const CACHE='mox-v4-v25';
+const CACHE='mox-v4-v26';
 const APP_ASSETS=[
   './',
   './index.html',
