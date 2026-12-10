@@ -8,8 +8,8 @@
   <title>mox 1 | التحويل وسجل الرصيد</title>
   <link rel="icon" href="../assets/logo.png">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=26">
-  <script type="module" src="./app.js?v=26"></script>
+  <link rel="stylesheet" href="./style.css?v=27">
+  <script type="module" src="./app.js?v=27"></script>
 </head>
 <body>
   <main id="mox1Workspace" class="workspace" inert>
@@ -213,38 +213,39 @@
         <p id="iphoneNeedsLogin" class="form-error" hidden>لازم تسجّل الدخول بحساب Google في MOX الأول، عشان الرسائل توصل لحسابك وتتسجل على كل أجهزتك.</p>
         <ol id="iphoneSteps" class="steps">
           <li>
-            <b>مرة واحدة بس: قواعد الأمان.</b>
-            <span>انسخ القواعد، افتح صفحة Firestore Rules، امسح اللي فيها والصق الجديدة واضغط <b>Publish</b>. القواعد دي بتسمح للآيفون يضيف رسالة لحسابك بس لو معاه رمز الربط.</span>
-            <span class="step-actions"><button class="button secondary" type="button" id="copyRules">نسخ القواعد</button><a class="button secondary" href="https://console.firebase.google.com/project/mox-v2-22fcc/firestore/rules" target="_blank" rel="noopener noreferrer">فتح صفحة القواعد</a></span>
+            <b>انسخ رابطك الجاهز.</b>
+            <span id="iphoneTokenHint">الرابط ده فيه رمز خاص بحسابك. متبعتهوش لحد.</span>
+            <code id="iphoneUrl" class="copy-box" dir="ltr" hidden></code>
+            <span class="step-actions"><button class="button primary" type="button" id="copyUrl">نسخ الرابط</button><button class="button secondary" type="button" id="makeToken">اعمل الرابط</button></span>
           </li>
           <li>
-            <b>رمز الربط.</b>
-            <span id="iphoneTokenHint">اعمل رمز خاص بيك. أي حد معاه الرمز يقدر يبعت رسائل لسجلك، فمتبعتهوش لحد.</span>
-            <code id="iphoneToken" class="copy-box" dir="ltr" hidden></code>
-            <span class="step-actions"><button class="button primary" type="button" id="makeToken">إنشاء رمز الربط</button><button class="button secondary" type="button" id="copyToken" hidden>نسخ الرمز</button></span>
+            <b>في تطبيق الاختصارات (Shortcuts) على الآيفون:</b>
+            <span class="ios-path">الأتمتة (Automation) ← <b>+</b> ← رسالة (Message)</span>
+            <span>في <b>الرسالة تحتوي على (Message Contains)</b> اكتب <code dir="ltr">SAR</code> ← اختار <b>تشغيل فورًا (Run Immediately)</b> ← التالي (Next).</span>
           </li>
           <li>
-            <b>في تطبيق الاختصارات (Shortcuts).</b>
-            <span>افتح تبويب <b>الأتمتة (Automation)</b> ← <b>+</b> ← اختار <b>رسالة (Message)</b>.</span>
-            <span>في <b>المرسل (Sender)</b> اختار اسم البنك زي ما بيظهر في الرسائل، وسيب «الرسالة تحتوي على» فاضي (الموقع بيتجاهل أي رسالة مش شراء لوحده).</span>
-            <span>اختار <b>تشغيل فورًا (Run Immediately)</b> ← التالي ← <b>أتمتة جديدة فارغة (New Blank Automation)</b>.</span>
+            <b>اضغط «أتمتة جديدة فارغة» (New Blank Automation).</b>
+            <span>ابحث عن <code dir="ltr">URL</code> واختار <b>الحصول على محتويات URL (Get Contents of URL)</b>.</span>
+            <span>اضغط على كلمة <b>URL</b> الزرقا والصق الرابط.</span>
           </li>
           <li>
-            <b>ضيف إجراء «الحصول على محتويات URL» (Get Contents of URL)</b> وحط فيه الرابط ده:
-            <code id="iphoneUrl" class="copy-box" dir="ltr"></code>
-            <span class="step-actions"><button class="button secondary" type="button" id="copyUrl">نسخ الرابط</button></span>
+            <b>اضغط السهم ﹥ (Show More) وغيّر حاجتين:</b>
+            <span>• <b>الطريقة (Method)</b> ← <code dir="ltr">POST</code></span>
+            <span>• <b>نص الطلب (Request Body)</b> ← <b>ملف (File)</b> ← اضغط <b>ملف</b> واختار <b>مُدخل الاختصار (Shortcut Input)</b>. لو ظهرلك اختيار، اختار <b>المحتوى (Content)</b>.</span>
+            <span>اضغط <b>تم (Done)</b>. خلاص كده.</span>
           </li>
           <li>
-            <b>اضغط «إظهار المزيد» (Show More)</b> وظبط:
-            <span><b>الطريقة (Method)</b> = POST، و<b>نص الطلب (Request Body)</b> = JSON، وضيف حقلين نوعهم نص (Text):</span>
-            <span>• الحقل <code dir="ltr">token</code> وقيمته رمز الربط اللي نسخته.</span>
-            <span>• الحقل <code dir="ltr">text</code> وقيمته متغير <b>مُدخل الاختصار (Shortcut Input)</b>. اضغط عليه بعد ما تحطه واختار <b>المحتوى (Content)</b>.</span>
-          </li>
-          <li>
-            <b>جرّب الربط.</b>
-            <span>من دلوقتي أي رسالة خصم بتوصلك بتتسجل في السجل أول ما الموقع يكون مفتوح على أي جهاز، حتى لو فاتح الكاشير.</span>
+            <b>جرّب.</b>
             <span class="step-actions"><button class="button secondary" type="button" id="testIphone">إرسال رسالة تجربة</button></span>
             <span id="iphoneTestResult" role="status"></span>
+            <span>بعد كده أي رسالة خصم توصلك بتتسجل في السجل أول ما الموقع يتفتح على أي جهاز.</span>
+          </li>
+          <li class="once">
+            <details id="rulesStep">
+              <summary>لو التجربة قالت «قواعد Firestore لسه متنشرتش»</summary>
+              <span>انسخ القواعد، افتح صفحة Firestore Rules، امسح اللي فيها والصق الجديدة واضغط <b>Publish</b>. دي بتتعمل مرة واحدة بس.</span>
+              <span class="step-actions"><button class="button secondary" type="button" id="copyRules">نسخ القواعد</button><a class="button secondary" href="https://console.firebase.google.com/project/mox-v2-22fcc/firestore/rules" target="_blank" rel="noopener noreferrer">فتح صفحة القواعد</a></span>
+            </details>
           </li>
         </ol>
       </div>

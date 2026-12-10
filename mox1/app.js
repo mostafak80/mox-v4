@@ -1084,6 +1084,8 @@ async function processInbox() {
 
 let inboxKey = '';
 const inboxToken = () => inboxKey && inbox ? `${inbox.uid}.${inboxKey}` : '';
+// The whole Shortcut setup is this one link: the token rides in it, the message is the body.
+const readyUrl = () => inboxToken() ? `${INBOX_URL}?t=${inboxToken()}` : '';
 
 function renderIphoneStatus() {
   const status = $('iphoneStatus');
@@ -1098,14 +1100,14 @@ function renderIphoneDialog() {
   $('iphoneNeedsLogin').hidden = Boolean(inbox);
   $('iphoneSteps').hidden = !inbox;
   const token = inboxToken();
-  $('iphoneToken').hidden = !token;
-  $('iphoneToken').textContent = token;
-  $('copyToken').hidden = !token;
-  $('makeToken').textContent = token ? 'تغيير الرمز' : 'إنشاء رمز الربط';
+  $('iphoneUrl').hidden = !token;
+  $('iphoneUrl').textContent = readyUrl();
+  $('copyUrl').hidden = !token;
+  $('makeToken').textContent = token ? 'تغيير الرابط' : 'اعمل الرابط';
+  $('makeToken').className = `button ${token ? 'secondary' : 'primary'}`;
   $('iphoneTokenHint').textContent = token
-    ? 'ده رمزك. لو غيّرته لازم تحط الجديد في الاختصار. متبعتهوش لحد.'
-    : 'اعمل رمز خاص بيك. أي حد معاه الرمز يقدر يبعت رسائل لسجلك، فمتبعتهوش لحد.';
-  $('iphoneUrl').textContent = INBOX_URL;
+    ? 'ده رابطك، فيه رمز خاص بحسابك. متبعتهوش لحد.'
+    : 'اضغط «اعمل الرابط» مرة واحدة. الرابط هيبقى فيه رمز خاص بحسابك، فمتبعتهوش لحد.';
   $('testIphone').disabled = !token;
 }
 
@@ -1121,7 +1123,7 @@ async function openIphone() {
 
 async function makeToken() {
   if (!inbox) return;
-  if (inboxKey && !confirm('تغيير الرمز هيوقف الاختصار القديم لحد ما تحط الرمز الجديد فيه. تكمل؟')) return;
+  if (inboxKey && !confirm('تغيير الرابط هيوقف الاختصار القديم لحد ما تحط الرابط الجديد فيه. تكمل؟')) return;
   const bytes = crypto.getRandomValues(new Uint8Array(24));
   const key = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   try {
@@ -1129,9 +1131,9 @@ async function makeToken() {
     inboxKey = key;
     renderIphoneDialog();
     renderIphoneStatus();
-    $('iphoneTestResult').textContent = 'اتعمل الرمز. انسخه وحطه في الاختصار.';
+    $('iphoneTestResult').textContent = 'اتعمل الرابط. اضغط «نسخ الرابط».';
   } catch (error) {
-    $('iphoneTestResult').textContent = `تعذّر حفظ الرمز (${error?.code || 'unknown'}). اتأكد من الإنترنت وحاول تاني.`;
+    $('iphoneTestResult').textContent = `تعذّر عمل الرابط (${error?.code || 'unknown'}). اتأكد من الإنترنت وحاول تاني.`;
   }
 }
 
@@ -1150,11 +1152,12 @@ async function testIphone() {
   $('testIphone').disabled = true;
   $('iphoneTestResult').textContent = 'بنبعت رسالة تجربة…';
   try {
-    const response = await fetch(INBOX_URL, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, text: EXAMPLE.split('\n\n')[0], test: true })
+    // Sent exactly the way the Shortcut sends it: the ready link, the message as the body.
+    const response = await fetch(`${readyUrl()}&test=1`, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: EXAMPLE.split('\n\n')[0]
     });
     const body = await response.json().catch(() => ({}));
+    if (response.status === 401) $('rulesStep').open = true;
     $('iphoneTestResult').textContent = response.ok
       ? 'اتبعتت. مستنيين توصل لحسابك…'
       : body.message || 'الموقع مردش. لو بتجرب على localhost، التجربة بتشتغل على الموقع المرفوع بس.';
@@ -1289,8 +1292,7 @@ function bindEvents() {
   $('openIphone').onclick = openIphone;
   $('closeIphone').onclick = () => $('iphoneDialog').close();
   $('makeToken').onclick = makeToken;
-  $('copyToken').onclick = () => copyText(inboxToken(), 'الرمز');
-  $('copyUrl').onclick = () => copyText(INBOX_URL, 'الرابط');
+  $('copyUrl').onclick = () => copyText(readyUrl(), 'الرابط');
   $('copyRules').onclick = async () => {
     try {
       const response = await fetch(new URL('../firestore.rules', location.href), { cache: 'no-store' });

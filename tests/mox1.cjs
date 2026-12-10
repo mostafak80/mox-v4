@@ -217,6 +217,29 @@ async function verifyInboxHandler() {
     assert.equal(calls[0].body.fields.source.stringValue, 'shortcut');
     await respond({ token, text });
     assert.equal(calls[1].url, calls[0].url, 'Same message, same document');
+    // The iPhone Shortcut: one ready link (?t=token) and the raw message as the body,
+    // whether Vercel hands it over as a string, a Buffer, or not at all (stream).
+    const { Readable } = require('node:stream');
+    const viaLink = async (request) => {
+      const result = {};
+      await handler({ method: 'POST', headers: {}, ...request }, {
+        setHeader() {},
+        status: status => { result.status = status; return { json: value => { result.body = value; } }; }
+      });
+      return result;
+    };
+    const before = calls.length;
+    assert.equal((await viaLink({ body: text, query: { t: token } })).body.recorded, true);
+    assert.equal(calls[before].url, calls[0].url, 'Ready link stores the same document as JSON');
+    assert.equal((await viaLink({ body: Buffer.from(text), url: `/api/mox1-inbox?t=${token}` })).body.recorded, true);
+    const stream = Object.assign(Readable.from([Buffer.from(text)]), { method: 'POST', headers: {}, url: `/api/mox1-inbox?t=${token}` });
+    const streamed = {};
+    await handler(stream, { setHeader() {}, status: status => { streamed.status = status; return { json: value => { streamed.body = value; } }; } });
+    assert.equal(streamed.body.recorded, true);
+    assert.equal(calls.at(-1).body.fields.text.stringValue, text);
+    await viaLink({ body: text, query: { t: token, test: '1' } });
+    assert.equal(calls.at(-1).body.fields.source.stringValue, 'test');
+    assert.equal((await viaLink({ body: text, query: { t: 'bad' } })).status, 401);
     global.fetch = async () => new Response('{}', { status: 409 });
     assert.equal((await respond({ token, text })).body.duplicate, true);
     global.fetch = async () => new Response('{}', { status: 403 });

@@ -329,6 +329,12 @@ dialog::backdrop { background: #070e20b8; }
 .step-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .step-actions .button { min-height: 40px; font-size: .8125rem; text-decoration: none; }
 #iphoneTestResult { color: var(--green); font-weight: 700; }
+.steps .ios-path { color: var(--text); font-weight: 700; }
+.steps li.once { list-style: none; margin-inline-start: -22px; }
+#rulesStep { display: grid; gap: 6px; }
+#rulesStep summary { cursor: pointer; color: var(--muted); font-size: .8125rem; }
+#rulesStep[open] summary { color: var(--text); font-weight: 700; }
+#rulesStep > span { display: block; margin-bottom: 6px; }
 
 /* Balance gaps (missing bank messages) */
 .gaps { display: grid; gap: 8px; border-color: #7a3b4f; background: linear-gradient(140deg, #2a1822, #141d2d); }
