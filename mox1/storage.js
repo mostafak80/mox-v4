@@ -21,6 +21,8 @@ export function cleanPrefs(prefs) {
   return {
     lowBalance: low !== null && low >= 0 ? low : null,
     dismissedGaps: Array.isArray(prefs?.dismissedGaps) ? prefs.dismissedGaps.filter(value => typeof value === 'string').slice(-200) : [],
+    // "Ignore all": warnings whose later message is at or before this operation time stay hidden.
+    gapsIgnoredThrough: Number.isFinite(prefs?.gapsIgnoredThrough) ? prefs.gapsIgnoredThrough : null,
     inboxLast: Number.isFinite(prefs?.inboxLast?.at) ? { at: prefs.inboxLast.at, count: Number(prefs.inboxLast.count) || 0 } : null
   };
 }

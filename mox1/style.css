@@ -339,6 +339,7 @@ dialog::backdrop { background: #070e20b8; }
 /* Balance gaps (missing bank messages) */
 .gaps { display: grid; gap: 8px; border-color: #7a3b4f; background: linear-gradient(140deg, #2a1822, #141d2d); }
 .gaps h2 { color: var(--red); font-size: .95rem; }
+.gaps .gap-all { justify-self: start; min-height: 40px; font-size: .8125rem; }
 .gap-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .gap-list li { display: grid; gap: 3px; padding: 8px 10px; border: 1px solid #4d2c3b; border-radius: 10px; background: #1a1420; font-size: .84rem; line-height: 1.8; }
 .gap-missing { color: #ffd0da; font-weight: 800; }

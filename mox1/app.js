@@ -959,8 +959,10 @@ let gapCache;
 
 function gaps() {
   const dismissed = state.prefs.dismissedGaps;
-  if (gapCache?.history !== state.history || gapCache.dismissed !== dismissed) {
-    gapCache = { history: state.history, dismissed, list: findGaps(state.history, dismissed) };
+  const through = state.prefs.gapsIgnoredThrough;
+  if (gapCache?.history !== state.history || gapCache.dismissed !== dismissed || gapCache.through !== through) {
+    const list = findGaps(state.history, dismissed);
+    gapCache = { history: state.history, dismissed, through, list: through === null ? list : list.filter(gap => operationMoment(gap.after).time > through) };
   }
   return gapCache.list;
 }
@@ -978,6 +980,7 @@ function renderAlerts(balance) {
   if (list.length) {
     const point = row => `<b>${esc(row.merchant || 'عملية')}</b> <bdi class="stamp" dir="ltr">${esc(bankDateText(row))}</bdi>`;
     panel.innerHTML = `<div class="spot-head"><h2 id="gapTitle">غالبًا فيه رسالة خصم ناقصة</h2><span class="spot-age">${list.length}</span></div>
+      ${list.length > 1 ? `<button class="button secondary gap-all" type="button" data-dismiss-all-gaps>مش ناقصة، تجاهل الكل (${list.length})</button>` : ''}
       <p>رصيد البنك في الرسائل دي نازل أكتر من المبالغ المسجلة. دوّر في رسائلك على خصم بين العمليتين وضيفه.</p>
       <ul class="gap-list">${list.slice(0, 5).map(gap => `<li>
         <span>بين ${point(gap.before)} و ${point(gap.after)}</span>
@@ -1276,6 +1279,12 @@ function bindEvents() {
     if (event.target.closest('[data-show-last]')) showLastDeduct();
     const gap = event.target.closest('[data-dismiss-gap]');
     if (gap && await savePrefs(prefs => ({ dismissedGaps: [...prefs.dismissedGaps, gap.dataset.dismissGap] }))) renderBalance();
+    if (event.target.closest('[data-dismiss-all-gaps]')) {
+      const list = gaps();
+      if (!list.length || !confirm(`هتتجاهل ${list.length} تحذير. أي رسالة ناقصة بعد آخر عملية فيهم هتظهر عادي. تكمل؟`)) return;
+      const through = Math.max(...list.map(item => operationMoment(item.after).time));
+      if (await savePrefs(() => ({ gapsIgnoredThrough: through }))) renderBalance();
+    }
   });
 
   $('convertAndSave').onclick = () => convertMessages(null, { autoSave: true });
