@@ -11,8 +11,19 @@ const empty = () => ({
   deletedStack: [],
   settings: { ...DEFAULT_SETTINGS },
   exchange: null,
-  draft: { text: '', entries: [], skipped: [] }
+  draft: { text: '', entries: [], skipped: [] },
+  prefs: cleanPrefs()
 });
+
+// Device-only preferences: low-balance alert, dismissed balance-gap warnings, last iPhone delivery.
+export function cleanPrefs(prefs) {
+  const low = number(prefs?.lowBalance);
+  return {
+    lowBalance: low !== null && low >= 0 ? low : null,
+    dismissedGaps: Array.isArray(prefs?.dismissedGaps) ? prefs.dismissedGaps.filter(value => typeof value === 'string').slice(-200) : [],
+    inboxLast: Number.isFinite(prefs?.inboxLast?.at) ? { at: prefs.inboxLast.at, count: Number(prefs.inboxLast.count) || 0 } : null
+  };
+}
 
 function objects(items) {
   return Array.isArray(items) ? items.filter(item => item && typeof item === 'object' && !Array.isArray(item)) : [];
@@ -71,6 +82,7 @@ function cleanWorkspace(stored) {
     settings: settingsWith(stored.settings),
     exchange: stored.exchange && validatedRates(stored.exchange.rates) ? stored.exchange : null,
     draft: cleanDraft(stored.draft),
+    prefs: cleanPrefs(stored.prefs),
     ...(stored.cloud && { cloud: stored.cloud })
   };
 }

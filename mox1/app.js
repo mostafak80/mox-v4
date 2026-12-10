@@ -1,9 +1,11 @@
 import {
-  DEFAULT_SETTINGS, FALLBACK_RATES, calculate, dateLabel, dayISO, identity, money, number, parseMessages, round, searchText, summarize
+  DEFAULT_SETTINGS, FALLBACK_RATES, calculate, compareOperations, dateLabel, dayISO, identity, latestOperation, money, number,
+  operationDateText, operationMoment, parseMessages, parseOperationDate, round, searchText, summarize
 } from './engine.js';
-import { createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js';
+import { cleanPrefs, createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js';
+import { findGaps, historyRow, inboxRows, isRecorded, recordedOccurrences } from './ledger.js';
 import { parseProviderRates, PUBLIC_RATES_URL, requestRates, validateMarketRates } from './market-rates.js';
-import { acknowledgeCloudRecords, applyCloudRecords, seedCloudState, trackCloudChanges } from './sync-state.js?v=24';
+import { acknowledgeCloudRecords, applyCloudRecords, seedCloudState, trackCloudChanges } from './sync-state.js?v=25';
 
 const $ = id => document.getElementById(id);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -45,12 +47,183 @@ let cloudUnsubscribe;
 let cloudRetry;
 const pages = { result: 1, history: 1 };
 let filteredHistory = [];
+let lastDeductCache;
+const dayFormat = new Intl.DateTimeFormat('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const timeFormat = new Intl.DateTimeFormat('ar-EG', { hour: 'numeric', minute: '2-digit' });
+const relativeFormat = new Intl.RelativeTimeFormat('ar-EG', { numeric: 'auto' });
+
+const dayTitle = day => {
+  const [year, month, date] = day.split('-').map(Number);
+  return year ? dayFormat.format(new Date(year, month - 1, date)) : 'تاريخ غير معروف';
+};
+const shortDayFormat = new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long' });
+const shortDay = day => {
+  const [year, month, date] = day.split('-').map(Number);
+  return year ? shortDayFormat.format(new Date(year, month - 1, date)) : '—';
+};
+const timeLabel = moment => moment.hasTime ? timeFormat.format(new Date(moment.time)) : 'بدون وقت';
+
+function relativeAge(time) {
+  const seconds = (time - Date.now()) / 1000;
+  for (const [unit, size] of [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]]) {
+    if (Math.abs(seconds) >= size) return relativeFormat.format(Math.round(seconds / size), unit);
+  }
+  return 'الآن';
+}
+
+// The newest deduction by its own bank/manual time: new messages should start after it.
+function lastDeduct() {
+  if (lastDeductCache?.history !== state.history) {
+    lastDeductCache = { history: state.history, row: latestOperation(state.history, 'deduct') };
+  }
+  return lastDeductCache.row;
+}
+
+// A deduction time precise enough to compare incoming messages against.
+function checkpoint() {
+  const row = lastDeduct();
+  const moment = row && operationMoment(row);
+  return moment && !moment.fromSave ? moment : null;
+}
+
+function isBeforeCheckpoint(entry, point) {
+  const moment = point && parseOperationDate(entry.date);
+  if (!moment) return false;
+  return moment.hasTime && point.hasTime ? moment.time < point.time : moment.day < point.day;
+}
+
+// The date as the bank message wrote it, so it can be matched by eye in the SMS list.
+const bankDateText = row => {
+  const moment = operationMoment(row);
+  const raw = String(row.operationDate ?? row.date ?? '').trim();
+  return moment.fromSave || /^\d{4}-/.test(normalizeDigits(raw)) ? operationDateText(moment) : raw;
+};
+const normalizeDigits = value => value.replace(/[٠-٩]/g, digit => '٠١٢٣٤٥٦٧٨٩'.indexOf(digit));
+
+function renderCheckpoint() {
+  const row = lastDeduct();
+  const hero = $('heroLastDeduct');
+  const strip = $('convertCheckpoint');
+  hero.hidden = strip.hidden = !row;
+  renderSpotlight(row);
+  if (!row) return;
+  const moment = operationMoment(row);
+  const when = `${shortDay(moment.day)}${moment.hasTime ? ' · ' + timeLabel(moment) : ''}`;
+  hero.innerHTML = `آخر خصم: <bdi>${esc(when)}</bdi>`;
+  strip.innerHTML = `<div class="checkpoint-text">
+      <span class="checkpoint-label">ابدأ من بعد آخر خصم مسجّل</span>
+      <span><b>${esc(row.merchant || row.note || 'عملية خصم')}</b> · <bdi class="stamp" dir="ltr">${esc(bankDateText(row))}</bdi> · <bdi dir="ltr">−${money(row.fixedSAR)} SAR</bdi></span>
+    </div>
+    <button class="text-button" type="button" data-copy-checkpoint>نسخ التاريخ</button>`;
+}
+
+function renderSpotlight(row) {
+  const panel = $('lastDeduct');
+  if (!row) {
+    panel.innerHTML = `<div class="spot-head"><h2 id="lastDeductTitle">آخر عملية خصم</h2></div>
+      <p>لسه مفيش خصومات في السجل. أول ما تحفظ عملية خصم هيظهر هنا تاريخها ووقتها عشان تعرف تبدأ منين المرة الجاية.</p>`;
+    return;
+  }
+  const moment = operationMoment(row);
+  const original = row.currency && row.currency !== 'SAR' ? amountLabel(row.amount, row.currency) : null;
+  const facts = [original, row.card && `بطاقة ${row.card}`, row.country].filter(Boolean);
+  panel.innerHTML = `<div class="spot-head">
+      <h2 id="lastDeductTitle">آخر عملية خصم مسجّلة</h2>
+      <span class="spot-age">${moment.fromSave ? 'اتسجلت' : 'حصلت'} ${esc(relativeAge(moment.time))}</span>
+    </div>
+    <div class="spot-body">
+      <div class="spot-when">
+        <span class="spot-time">${esc(timeLabel(moment))}</span>
+        <span class="spot-date">${esc(dayTitle(moment.day))}</span>
+      </div>
+      <div class="spot-what">
+        <strong>${esc(row.merchant || row.note || 'عملية خصم')}</strong>
+        ${facts.length ? `<span>${facts.map(value => `<bdi>${esc(value)}</bdi>`).join(' · ')}</span>` : ''}
+      </div>
+      <strong class="spot-amount" dir="ltr">−${money(row.fixedSAR)} <small>SAR</small></strong>
+    </div>
+    <div class="spot-foot">
+      <span>${moment.fromSave ? 'وقت الحفظ (العملية مكانش فيها تاريخ)' : row.source === 'manual' ? 'تاريخ العملية' : 'زي ما مكتوب في رسالة البنك'}: <bdi class="stamp" dir="ltr">${esc(bankDateText(row))}</bdi></span>
+      <span class="spot-actions">
+        <button class="button secondary" type="button" data-copy-checkpoint>نسخ التاريخ</button>
+        <button class="button secondary" type="button" data-show-last>عرضها في السجل</button>
+      </span>
+    </div>
+    <p class="spot-hint">الرسائل اللي هتضيفها لازم تكون بعد التاريخ والوقت ده. ${row.savedAt ? `اتسجلت في mox 1 ${esc(dateLabel(row.savedAt))}.` : ''}</p>`;
+}
+
+async function copyCheckpoint() {
+  const row = lastDeduct();
+  if (!row) return;
+  try {
+    await navigator.clipboard.writeText(bankDateText(row));
+    notify('تم نسخ تاريخ ووقت آخر خصم.');
+  } catch {
+    notify(`تاريخ آخر خصم: ${bankDateText(row)}`);
+  }
+}
+
+function showLastDeduct() {
+  const row = lastDeduct();
+  if (!row) return;
+  resetHistoryFilters();
+  openTab('history', false);
+  const position = filteredHistory.indexOf(row);
+  pages.history = Math.floor(position / PAGE_SIZE) + 1;
+  renderHistory();
+  const record = $('historyList').querySelector(`[data-history-id="${CSS.escape(row.id)}"]`);
+  if (!record) return;
+  record.querySelector('.record-details').open = true;
+  record.classList.add('flash');
+  setTimeout(() => record.classList.remove('flash'), 2200);
+  record.scrollIntoView({ block: 'center' });
+}
 
 function notify(message, tone = 'ok') {
   const notice = $('notice');
   notice.textContent = message;
   notice.dataset.tone = tone;
   notice.hidden = !message;
+}
+
+// Inside MOX the frame is as tall as its content, so "fixed" means the top of the
+// whole frame. Place dialogs in the part of the frame on screen, between the
+// app header and the bottom nav.
+function visibleArea() {
+  if (!window.frameElement) return { top: 0, bottom: innerHeight };
+  const frameTop = window.frameElement.getBoundingClientRect().top;
+  const edge = selector => {
+    const element = parent.document.querySelector(selector);
+    const box = element?.getBoundingClientRect();
+    return box && box.height > 0 && parent.getComputedStyle(element).visibility !== 'hidden' ? box : null;
+  };
+  const header = edge('#mobileAppHeader');
+  const nav = edge('.mobile-nav');
+  return {
+    top: Math.max(0, (header ? header.bottom : 0) - frameTop),
+    bottom: (nav ? nav.top : parent.innerHeight) - frameTop
+  };
+}
+
+function showDialog(dialog) {
+  const host = window.frameElement ? parent : window;
+  const root = host.document.documentElement;
+  const place = () => {
+    const { top, bottom } = visibleArea();
+    const start = Math.max(12, top + 10);
+    dialog.style.top = `${start}px`;
+    dialog.style.maxHeight = `${Math.max(220, bottom - start - 10)}px`;
+  };
+  place();
+  // The page behind stays put while the dialog is open; if it moves anyway, the dialog follows.
+  const overflow = root.style.overflow;
+  root.style.overflow = 'hidden';
+  host.addEventListener('scroll', place, { passive: true });
+  dialog.addEventListener('close', () => {
+    root.style.overflow = overflow;
+    host.removeEventListener('scroll', place);
+  }, { once: true });
+  dialog.showModal();
 }
 
 function scrollTo(element = $('mox1Workspace')) {
@@ -61,7 +234,7 @@ function commit(update, { track = true } = {}) {
   const write = writeQueue.then(async () => {
     try {
       state = await updateWorkspace(stored => {
-        const current = stored || state;
+        const current = stored ? { prefs: cleanPrefs(), ...stored } : state;
         if (!cloud || !track) return update(current);
         const before = seedCloudState(current, DEFAULT_SETTINGS);
         return trackCloudChanges(before, update(before), { at: Date.now(), id: newId() });
@@ -176,6 +349,7 @@ async function flushCloud() {
 }
 
 function metric(id, amount, currency = 'SAR') {
+  $(id).classList.toggle('negative', number(amount) < 0);
   $(id).innerHTML = `${money(amount)} <small>${currency}</small>`;
 }
 
@@ -185,6 +359,8 @@ function renderBalance() {
   metric('historyBalance', total.net);
   metric('historyAdded', total.added);
   metric('historyDeducted', total.deducted);
+  renderCheckpoint();
+  renderAlerts(total.net);
 }
 
 function renderMarketRates() {
@@ -219,8 +395,10 @@ function openTab(tab, scroll = true) {
     button.setAttribute('aria-selected', String(active));
     $(button.getAttribute('aria-controls')).hidden = !active;
   }
+  $('ratePanel').hidden = tab === 'history';
   if (tab === 'results') renderResults();
   if (tab === 'history') renderHistory();
+  placeFloatingSave();
   if (scroll) scrollTo($(`tab-${tab}`));
 }
 
@@ -258,8 +436,8 @@ async function pasteMessages() {
   }
 }
 
-async function convertMessages(event) {
-  event.preventDefault();
+async function convertMessages(event, { autoSave = false } = {}) {
+  event?.preventDefault();
   const text = $('messages').value;
   if (!text.trim()) {
     $('messages').focus();
@@ -272,25 +450,20 @@ async function convertMessages(event) {
   $('resultSearch').value = '';
   pages.result = 1;
   selectNew();
+  if (autoSave) {
+    const rows = results();
+    const doubtful = rows.filter(row => !row.saved && (!canSave(row) || row.isDuplicate || row.beforeCheckpoint)).length + skipped.length;
+    const fresh = rows.filter(row => selected.has(row.index)).length;
+    if (!doubtful && fresh) {
+      $('saveType').value = 'deduct';
+      return saveSelection();
+    }
+    notify(fresh || doubtful ? `مقدرتش أحفظ لوحدي: فيه ${doubtful} عملية محتاجة قرارك (مكررة، قبل آخر خصم، أو مش مفهومة). راجعها واحفظ.`
+      : 'كل العمليات دي متسجلة قبل كده.', fresh || doubtful ? 'error' : 'ok');
+    return openTab('results');
+  }
   notify(`تم استخراج ${entries.length} عملية. راجع الاختيار قبل الحفظ.`);
   openTab('results');
-}
-
-function recordedOccurrences(history) {
-  const saved = new Map();
-  for (const entry of history) {
-    if (entry.source !== 'save_button') continue;
-    const key = identity(entry);
-    if (!saved.has(key)) saved.set(key, new Set());
-    saved.get(key).add(entry.duplicateCount || 1);
-  }
-  return saved;
-}
-
-function isRecorded(saved, entry) {
-  const ordinal = entry.duplicateCount || 1;
-  const recorded = saved.get(identity(entry));
-  return Boolean(recorded && (ordinal === 1 || recorded.has(ordinal)));
 }
 
 function results() {
@@ -299,7 +472,11 @@ function results() {
     && resultCache.exchange === exchange && resultCache.entries === entries) return resultCache.rows;
   const rates = { ...FALLBACK_RATES, ...exchange?.rates };
   const saved = recordedOccurrences(history);
-  const rows = entries.map((entry, index) => ({ ...calculate(entry, settings, rates), index, saved: isRecorded(saved, entry) }));
+  const point = checkpoint();
+  const rows = entries.map((entry, index) => {
+    const recorded = isRecorded(saved, entry);
+    return { ...calculate(entry, settings, rates), index, saved: recorded, beforeCheckpoint: !recorded && isBeforeCheckpoint(entry, point) };
+  });
   resultCache = { history, settings, exchange, entries, rows };
   return rows;
 }
@@ -307,7 +484,7 @@ function results() {
 const canSave = row => !row.saved && Number.isFinite(row.fixed_sar) && row.fixed_sar >= 0;
 
 function selectNew() {
-  selected = new Set(results().filter(row => canSave(row) && !row.isDuplicate).map(row => row.index));
+  selected = new Set(results().filter(row => canSave(row) && !row.isDuplicate && !row.beforeCheckpoint).map(row => row.index));
 }
 
 function updateSelection(rows = results()) {
@@ -325,6 +502,10 @@ function updateSelection(rows = results()) {
   $('saveSelection').disabled = savingSelection || !pending.length;
   $('copySar').disabled = !pending.length;
   $('clearSelection').disabled = !pending.length;
+  $('floatSaveMeta').innerHTML = `${pending.length} مختارة · <bdi dir="ltr">${money(round(sar))} SAR</bdi>`;
+  $('floatSaveButton').textContent = $('saveType').value === 'add' ? 'احفظ كإضافة' : 'احفظ كخصم';
+  $('floatSaveButton').disabled = savingSelection || !pending.length;
+  placeFloatingSave();
 }
 
 function matchesQuery(query, ...values) {
@@ -342,16 +523,21 @@ const amountLabel = (amount, currency) => number(amount) === null ? null : `${mo
 
 function resultMarkup(row) {
   const estimated = number(row.due_sar) === null;
-  const basis = row.due_sar_source === 'balance_diff_jpy' ? 'فرق الرصيدين' : estimated ? 'حسبة السعر الثابت' : 'المبلغ المستحق في الرسالة';
+  const basis = row.due_sar_source === 'balance_diff_jpy' ? 'فرق الرصيدين'
+    : row.amount_check === 'needs_review' ? 'المبالغ مش متطابقة مع سعر التحويل'
+    : row.amount_check === 'corrected' ? 'المبلغ المستحق بعد تصحيح العلامة العشرية'
+    : estimated ? 'حسبة السعر الثابت' : 'المبلغ المستحق في الرسالة';
   const tag = row.saved ? '<span class="tag saved">محفوظة</span>'
-    : row.isDuplicate ? '<span class="tag">رسالة مكررة</span>' : !canSave(row) ? '<span class="tag">تحتاج مراجعة</span>' : '';
+    : row.isDuplicate ? '<span class="tag">رسالة مكررة</span>' : !canSave(row) ? '<span class="tag">تحتاج مراجعة</span>'
+      : row.beforeCheckpoint ? '<span class="tag old">قبل آخر خصم</span>'
+        : row.amount_check === 'corrected' ? '<span class="tag">العلامة العشرية اتصلّحت</span>' : '';
   const details = wrapDetails([
     ['المصدر', basis], ['المبلغ الثابت بالجنيه', amountLabel(row.fixed_egp, 'EGP')],
     ['بسعر السوق بالجنيه', amountLabel(row.live_egp, 'EGP')], ['بسعر السوق بالريال', amountLabel(row.live_sar, 'SAR')],
     ['البطاقة', row.card], ['الحساب', row.account], ['عبر', row.channel], ['الدولة', row.country],
-    ['رسوم التحويل', row.fx_fee], ['الضريبة', amountLabel(row.vat_sar, 'SAR')],
+    ['رسوم التحويل', row.fx_fee], ['سعر التحويل', row.exchange_rate], ['الضريبة', amountLabel(row.vat_sar, 'SAR')],
     ['رسوم العملية', amountLabel(row.operation_fee_sar, 'SAR')], ['الرصيد المتبقي', amountLabel(row.remaining_balance_sar, 'SAR')],
-    ['المبلغ الوارد في الرسالة', row.due_sar_source === 'balance_diff_jpy' ? amountLabel(row.due_sar_original, 'SAR') : null]
+    ['المبلغ الوارد في الرسالة', row.due_sar_source === 'balance_diff_jpy' || row.amount_check ? amountLabel(row.due_sar_original, 'SAR') : null]
   ]);
   return `<article class="record">
     <div class="record-main">
@@ -395,6 +581,12 @@ function renderResults() {
   $('skippedPanel').hidden = !skipped.length;
   $('skippedSummary').textContent = `${skipped.length} نص يحتاج مراجعة`;
   $('skippedMessages').textContent = skipped.join('\n\n');
+  const older = rows.filter(row => row.beforeCheckpoint).length;
+  const last = lastDeduct();
+  $('resultCheckpoint').hidden = !older;
+  if (older) {
+    $('resultCheckpoint').innerHTML = `${older} عملية تاريخها قبل آخر خصم مسجّل (<bdi class="stamp" dir="ltr">${esc(bankDateText(last))}</bdi>)، فمتحددتش تلقائيًا. حددها بنفسك لو محتاج تسجلها.`;
+  }
   const filtered = filterResults(rows);
   $('resultList').innerHTML = pageSlice('result', filtered).map(resultMarkup).join('') || '<p>مفيش عمليات مطابقة للبحث.</p>';
   $('exportResults').disabled = !filtered.length;
@@ -409,15 +601,8 @@ async function saveSelection() {
   const savedDay = dayISO();
   const batchId = newId();
   const type = $('saveType').value;
-  const history = rows.map(row => ({
-    id: newId(), batchId, source: 'save_button', type, savedAt, savedDay, operationDate: row.date,
-    merchant: row.merchant, amount: row.amount, currency: row.currency, card: row.card, account: row.account,
-    channel: row.channel, country: row.country, liveEGP: row.live_egp, liveSAR: row.live_sar,
-    fixedEGP: row.fixed_egp, fixedSAR: row.fixed_sar, sarToEGPRate: state.settings.sarToEgp,
-    fxFee: row.fx_fee, vatSAR: row.vat_sar, operationFeeSAR: row.operation_fee_sar,
-    dueSAR: row.due_sar, dueSAROriginal: row.due_sar_original, dueSARSource: row.due_sar_source,
-    remainingBalanceSAR: row.remaining_balance_sar, duplicateCount: row.duplicateCount || 1,
-    isDuplicate: Boolean(row.isDuplicate), manualId: row.manualId
+  const history = rows.map(row => historyRow(row, {
+    id: newId(), batchId, source: 'save_button', type, savedAt, savedDay, sarToEGPRate: state.settings.sarToEgp
   }));
   savingSelection = true;
   $('saveSelection').disabled = true;
@@ -438,39 +623,79 @@ async function saveSelection() {
   openTab('history');
 }
 
-function historyMarkup(row, detailsOpen) {
+function historyMarkup(row, { detailsOpen, grouped, latest }) {
   const added = row.type === 'add';
+  const moment = operationMoment(row);
+  const original = row.currency && row.currency !== 'SAR' ? amountLabel(row.amount, row.currency) : null;
+  const when = grouped ? timeLabel(moment) : `${dayTitle(moment.day)}${moment.hasTime ? ' · ' + timeLabel(moment) : ''}`;
   const details = wrapDetails([
-    ['المبلغ الأصلي', amountLabel(row.amount, row.currency || 'SAR')], ['تاريخ الحفظ', dateLabel(row.savedAt)],
-    ['تاريخ العملية', row.operationDate], ['البطاقة', row.card], ['الحساب', row.account],
+    ['تاريخ العملية', row.operationDate ? bankDateText(row) : null], ['اتسجلت في', dateLabel(row.savedAt)],
+    ['المبلغ الأصلي', amountLabel(row.amount, row.currency || 'SAR')], ['البطاقة', row.card], ['الحساب', row.account],
     ['الدولة', row.country], ['عبر', row.channel], ['رسوم التحويل', row.fxFee], ['الضريبة', amountLabel(row.vatSAR, 'SAR')],
-    ['رسوم العملية', amountLabel(row.operationFeeSAR, 'SAR')], ['الرصيد المتبقي', amountLabel(row.remainingBalanceSAR, 'SAR')]
+    ['رسوم العملية', amountLabel(row.operationFeeSAR, 'SAR')], ['الرصيد المتبقي في البنك', amountLabel(row.remainingBalanceSAR, 'SAR')],
+    ['ملاحظة', row.note && row.note !== row.merchant ? row.note : null], ['المصدر', row.source === 'manual' ? 'إدخال يدوي' : row.source === 'save_button' ? 'رسالة بنك' : null]
   ]);
-  return `<article class="record history-record" data-history-id="${esc(row.id)}">
+  const tags = [latest && '<span class="tag latest">آخر خصم</span>', row.isDuplicate && '<span class="tag">مكررة</span>'].filter(Boolean).join(' ');
+  return `<article class="record history-record ${added ? 'is-add' : 'is-deduct'}" data-history-id="${esc(row.id)}">
     <div class="record-main">
-      <div><div class="record-title">${esc(row.merchant || row.note || 'عملية رصيد')} ${row.isDuplicate ? '<span class="tag">مكررة</span>' : ''}</div>
-        <div class="record-meta"><span>${added ? 'إضافة' : 'خصم'}</span><bdi>${esc(row.operationDate || row.savedDay || '—')}</bdi></div></div>
+      <span class="kind" aria-hidden="true">${added ? '+' : '−'}</span>
+      <div class="record-body"><div class="record-title"><span>${esc(row.merchant || row.note || 'عملية رصيد')}</span>${tags ? ' ' + tags : ''}</div>
+        <div class="record-meta"><span class="kind-label">${added ? 'إضافة' : 'خصم'}</span><bdi class="time"${moment.fromSave ? ' title="وقت الحفظ"' : ''}>${esc(when)}</bdi>${original ? `<bdi>${esc(original)}</bdi>` : ''}${row.card ? `<bdi>${esc(row.card)}</bdi>` : ''}</div></div>
       <strong class="record-value ${added ? '' : 'debit'}" dir="ltr">${added ? '+' : '−'}${money(row.fixedSAR)} <small>SAR</small></strong>
     </div>
     <details class="record-details"${detailsOpen ? ' open' : ''}><summary>تفاصيل العملية</summary><dl class="detail-grid">${details}</dl>
-      <button class="text-button delete-action" type="button" data-delete="${esc(row.id)}">حذف العملية</button>
+      <div class="record-actions"><button class="text-button" type="button" data-edit="${esc(row.id)}">تعديل</button><button class="text-button delete-action" type="button" data-delete="${esc(row.id)}">حذف العملية</button></div>
     </details>
   </article>`;
 }
 
+const historySorters = {
+  newest: (a, b) => compareOperations(b, a),
+  oldest: compareOperations,
+  amount: (a, b) => (number(b.fixedSAR) ?? 0) - (number(a.fixedSAR) ?? 0) || compareOperations(b, a),
+  saved: (a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')) || compareOperations(b, a)
+};
+
+function dayHeader(day, totals) {
+  const { count, added, deducted } = totals.get(day);
+  const parts = [`${count.toLocaleString('ar-EG')} ${count === 1 ? 'عملية' : 'عمليات'}`];
+  if (deducted) parts.push(`<span class="debit" dir="ltr">−${money(deducted / 100)}</span>`);
+  if (added) parts.push(`<span class="credit" dir="ltr">+${money(added / 100)}</span>`);
+  return `<div class="day-head"><h3>${esc(dayTitle(day))}</h3><span>${parts.join(' · ')}</span></div>`;
+}
+
 function renderHistory() {
   const from = $('historyFrom').value, to = $('historyTo').value, type = $('historyType').value;
+  const sort = historySorters[$('historySort').value] ? $('historySort').value : 'newest';
   const query = searchText($('historySearch').value);
   filteredHistory = state.history.filter(row => {
-    const day = row.savedDay || String(row.savedAt || '').slice(0, 10);
+    const { day } = operationMoment(row);
     return (!from || day >= from) && (!to || day <= to) && (!type || type === row.type)
-      && matchesQuery(query, row.merchant, row.note, row.card, row.channel, row.country, row.account, row.currency, row.amount);
-  }).sort((a, b) => String(b.savedAt || '').localeCompare(a.savedAt || ''));
+      && matchesQuery(query, row.merchant, row.note, row.card, row.channel, row.country, row.account, row.currency, row.amount, row.fixedSAR, row.operationDate);
+  }).sort(historySorters[sort]);
   const total = summarize(filteredHistory);
   const open = new Set($$('#historyList .record-details[open]').map(details => details.closest('[data-history-id]').dataset.historyId));
   $('historyMeta').textContent = `${filteredHistory.length} من ${state.history.length} عملية · صافي المعروض ${money(total.net)} ريال`;
-  $('historyList').innerHTML = pageSlice('history', filteredHistory).map(row => historyMarkup(row, open.has(row.id))).join('')
-    || `<p>${state.history.length ? 'مفيش عمليات مطابقة للفلاتر.' : 'السجل فاضي. أضف رصيد أو احفظ عمليات من النتائج.'}</p>`;
+  const grouped = sort === 'newest' || sort === 'oldest';
+  const totals = new Map();
+  if (grouped) {
+    for (const row of filteredHistory) {
+      const { day } = operationMoment(row);
+      const entry = totals.get(day) || { count: 0, added: 0, deducted: 0 };
+      entry.count++;
+      entry[row.type === 'add' ? 'added' : 'deducted'] += Math.round((number(row.fixedSAR) ?? 0) * 100);
+      totals.set(day, entry);
+    }
+  }
+  const latest = lastDeduct();
+  let currentDay;
+  $('historyList').innerHTML = pageSlice('history', filteredHistory).map(row => {
+    const { day } = operationMoment(row);
+    const header = grouped && day !== currentDay ? dayHeader(day, totals) : '';
+    currentDay = day;
+    return header + historyMarkup(row, { detailsOpen: open.has(row.id), grouped, latest: row === latest });
+  }).join('')
+    || `<p class="empty-line">${state.history.length ? 'مفيش عمليات مطابقة للفلاتر.' : 'السجل فاضي. أضف رصيد أو احفظ عمليات من النتائج.'}</p>`;
   $('undoDelete').disabled = !state.deletedStack.length;
   $('undoBatch').disabled = !state.history.some(row => row.source === 'save_button');
   $('clearHistory').disabled = !state.history.length;
@@ -495,6 +720,7 @@ function setPeriod(period) {
 function resetHistoryFilters() {
   $('historySearch').value = '';
   $('historyType').value = '';
+  $('historySort').value = 'newest';
   setPeriod('all');
 }
 
@@ -530,19 +756,35 @@ async function undoDelete() {
   notify(`تم استرجاع ${restored.length} عملية.`);
 }
 
-function openManual(mode) {
+let editing = null;
+
+function openManual(mode, row = null) {
   manualMode = mode;
-  const balance = mode === 'balance';
+  editing = mode === 'edit' ? { row, date: '', time: '' } : null;
+  const balance = mode === 'balance' || mode === 'edit';
   $('manualForm').reset();
-  $('manualDate').value = dayISO();
+  const now = new Date();
+  $('manualDate').value = dayISO(now);
+  $('manualTime').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   $('manualCurrencyField').hidden = balance;
   $('manualCardField').hidden = balance;
   $('manualTypeField').hidden = !balance;
   $('manualError').hidden = true;
-  $('manualTitle').textContent = balance ? 'إضافة أو خصم رصيد بالريال' : 'إضافة عملية للتحويل';
-  $('manualSubmit').textContent = balance ? 'حفظ في السجل' : 'إضافة للنتائج';
-  scrollTo();
-  $('manualDialog').showModal();
+  $('manualTitle').textContent = editing ? 'تعديل العملية' : balance ? 'إضافة أو خصم رصيد بالريال' : 'إضافة عملية للتحويل';
+  $('manualSubmit').textContent = editing ? 'حفظ التعديل' : balance ? 'حفظ في السجل' : 'إضافة للنتائج';
+  $('manualAmount').closest('label').firstChild.textContent = editing ? 'المبلغ بالريال' : 'المبلغ';
+  if (editing) {
+    const moment = operationMoment(row);
+    const date = new Date(moment.time);
+    editing.date = moment.day || dayISO(date);
+    editing.time = moment.hasTime ? `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` : '';
+    $('manualAmount').value = number(row.fixedSAR);
+    $('manualType').value = row.type;
+    $('manualDate').value = editing.date;
+    $('manualTime').value = editing.time;
+    $('manualNote').value = row.merchant || row.note || '';
+  }
+  showDialog($('manualDialog'));
   $('manualAmount').focus({ preventScroll: true });
 }
 
@@ -562,12 +804,15 @@ async function submitManual(event) {
 
 async function saveManual(amount) {
   const day = $('manualDate').value;
+  const time = $('manualTime').value;
+  const operationDate = time ? `${day} ${time}` : day;
   const note = $('manualNote').value.trim();
   const id = newId();
+  if (editing) return saveEdit(amount, { day, time, operationDate, note });
   if (manualMode === 'balance') {
     const row = {
       id, batchId: id, source: 'manual', type: $('manualType').value, savedAt: new Date().toISOString(),
-      savedDay: day, operationDate: day, merchant: note || 'إدخال يدوي', note, currency: 'SAR', amount, fixedSAR: amount
+      savedDay: day, operationDate, merchant: note || 'إدخال يدوي', note, currency: 'SAR', amount, fixedSAR: amount
     };
     if (!await commit(current => ({ ...current, history: [...current.history, row] }))) return showManualError();
     renderBalance();
@@ -578,7 +823,7 @@ async function saveManual(amount) {
     return;
   }
   const entry = {
-    manualId: id, date: day, merchant: note || 'عملية تحويل يدوية', card: $('manualCard').value.trim(),
+    manualId: id, date: operationDate, merchant: note || 'عملية تحويل يدوية', card: $('manualCard').value.trim(),
     currency: $('manualCurrency').value, amount, due_sar: null
   };
   if (!await commit(current => ({ ...current, draft: { ...current.draft, entries: [...current.draft.entries, entry] } }))) return showManualError();
@@ -589,6 +834,25 @@ async function saveManual(amount) {
   notify('تمت إضافة العملية للنتائج.');
   $('manualDialog').close();
   openTab('results');
+}
+
+async function saveEdit(amount, { day, time, operationDate, note }) {
+  const { row } = editing;
+  const dateChanged = day !== editing.date || time !== editing.time;
+  const changes = {
+    type: $('manualType').value, fixedSAR: round(amount), editedAt: new Date().toISOString(),
+    ...(row.source === 'manual' && { amount: round(amount), note }),
+    ...(note && { merchant: note }),
+    ...(dateChanged && { operationDate, savedDay: day })
+  };
+  if (!await commit(current => ({
+    ...current, history: current.history.map(item => item.id === row.id ? { ...item, ...changes } : item)
+  }))) return showManualError();
+  editing = null;
+  $('manualDialog').close();
+  renderBalance();
+  renderHistory();
+  notify('تم حفظ التعديل.');
 }
 
 function showManualError() {
@@ -642,9 +906,9 @@ function downloadCsv(filename, headers, rows) {
 }
 
 function exportHistoryCsv() {
-  const headers = ['type', 'saved_at', 'operation_date', 'merchant', 'card', 'channel', 'country', 'currency', 'amount', 'fx_fee',
+  const headers = ['type', 'saved_at', 'operation_date', 'operation_at', 'merchant', 'card', 'channel', 'country', 'currency', 'amount', 'fx_fee',
     'vat_sar', 'operation_fee_sar', 'remaining_balance_sar', 'added_sar', 'deducted_sar', 'account', 'is_duplicate'];
-  const rows = filteredHistory.map(row => [row.type, row.savedAt, row.operationDate, row.merchant || row.note, row.card, row.channel,
+  const rows = filteredHistory.map(row => [row.type, row.savedAt, row.operationDate, operationMoment(row).fromSave ? '' : operationDateText(operationMoment(row)), row.merchant || row.note, row.card, row.channel,
     row.country, row.currency, row.amount, row.fxFee, row.vatSAR, row.operationFeeSAR, row.remainingBalanceSAR,
     row.type === 'add' ? row.fixedSAR : '', row.type === 'deduct' ? row.fixedSAR : '', row.account, row.isDuplicate ? 'yes' : 'no']);
   downloadCsv('mox1-history', headers, rows);
@@ -687,6 +951,217 @@ async function refreshRates() {
   } finally {
     button.disabled = false;
     button.textContent = 'تحديث أسعار السوق';
+  }
+}
+
+// ---------- Alerts: low balance and balance gaps (missing bank messages) ----------
+let gapCache;
+
+function gaps() {
+  const dismissed = state.prefs.dismissedGaps;
+  if (gapCache?.history !== state.history || gapCache.dismissed !== dismissed) {
+    gapCache = { history: state.history, dismissed, list: findGaps(state.history, dismissed) };
+  }
+  return gapCache.list;
+}
+
+function renderAlerts(balance) {
+  const low = state.prefs.lowBalance;
+  const isLow = low !== null && state.history.length > 0 && balance < low;
+  $('heroAlert').hidden = !isLow;
+  $('heroAlert').textContent = isLow ? `⚠ الرصيد أقل من ${money(low)} ريال` : '';
+  $('heroBalance').closest('.hero-balance').classList.toggle('is-low', isLow);
+  $('lowBalanceInput').value = low ?? '';
+  const list = gaps();
+  const panel = $('gapPanel');
+  panel.hidden = !list.length;
+  if (list.length) {
+    const point = row => `<b>${esc(row.merchant || 'عملية')}</b> <bdi class="stamp" dir="ltr">${esc(bankDateText(row))}</bdi>`;
+    panel.innerHTML = `<div class="spot-head"><h2 id="gapTitle">غالبًا فيه رسالة خصم ناقصة</h2><span class="spot-age">${list.length}</span></div>
+      <p>رصيد البنك في الرسائل دي نازل أكتر من المبالغ المسجلة. دوّر في رسائلك على خصم بين العمليتين وضيفه.</p>
+      <ul class="gap-list">${list.slice(0, 5).map(gap => `<li>
+        <span>بين ${point(gap.before)} و ${point(gap.after)}</span>
+        <span class="gap-missing">ناقص حوالي <bdi dir="ltr">${money(gap.missing)} SAR</bdi> · بطاقة <bdi>${esc(gap.after.card || '—')}</bdi></span>
+        <button class="text-button" type="button" data-dismiss-gap="${esc(gap.key)}">مش ناقصة، تجاهل</button>
+      </li>`).join('')}</ul>`;
+  }
+  if (window.parent !== window) {
+    parent.postMessage({ type: 'mox1:status', balance, lowBalance: isLow, gaps: list.length }, location.origin);
+  }
+}
+
+async function savePrefs(update) {
+  return commit(current => ({ ...current, prefs: cleanPrefs({ ...cleanPrefs(current.prefs), ...update(cleanPrefs(current.prefs)) }) }), { track: false });
+}
+
+// ---------- Floating save bar: keeps "save" under the thumb while scrolling results ----------
+function placeFloatingSave() {
+  const bar = $('floatSave');
+  const { top: visibleTop, bottom: visibleBottom } = visibleArea();
+  const saveBar = $('saveBar').getBoundingClientRect();
+  const workspace = $('mox1Workspace').getBoundingClientRect();
+  const offscreen = saveBar.bottom < visibleTop || saveBar.top > visibleBottom;
+  const show = activeTab === 'results' && !$('resultContent').hidden && !$('floatSaveButton').disabled
+    && offscreen && workspace.bottom > visibleTop + 120 && matchMedia('(max-width: 900px)').matches;
+  bar.hidden = !show;
+  if (!show) return;
+  const top = Math.min(visibleBottom, workspace.bottom) - bar.offsetHeight - 10;
+  bar.style.top = `${Math.max(visibleTop + 10, top) + (window.frameElement ? 0 : scrollY)}px`;
+}
+
+// ---------- iPhone inbox: bank messages sent by the Shortcut ----------
+const inbox = cloud?.inbox || null;
+let inboxUnsubscribe;
+let inboxBusy = false;
+let inboxPending = [];
+const inboxHandled = new Set();
+const INBOX_URL = new URL('../api/mox1-inbox', location.href).href;
+
+function connectInbox() {
+  if (!inbox || cloudStopped || inboxUnsubscribe) return;
+  try {
+    inboxUnsubscribe = inbox.subscribe(messages => {
+      inboxPending = messages.filter(message => !inboxHandled.has(message.id));
+      processInbox();
+    }, error => {
+      inboxUnsubscribe = null;
+      console.warn('[mox 1] iPhone inbox unavailable', error?.code || error?.name);
+    });
+  } catch (error) {
+    console.warn('[mox 1] iPhone inbox unavailable', error?.code || error?.name);
+  }
+}
+
+async function processInbox() {
+  if (inboxBusy || cloudStopped || !inboxPending.length) return;
+  inboxBusy = true;
+  const batch = inboxPending;
+  inboxPending = [];
+  try {
+    const tests = batch.filter(message => message.source === 'test');
+    const real = batch.filter(message => message.source !== 'test');
+    let recorded = 0, review = [];
+    if (real.length) {
+      const rates = { ...FALLBACK_RATES, ...state.exchange?.rates };
+      const saved = await commit(current => {
+        const result = inboxRows(real, current.history, { settings: current.settings, rates });
+        recorded = result.rows.length;
+        review = result.review;
+        const prefs = cleanPrefs({ ...cleanPrefs(current.prefs), inboxLast: { at: Date.now(), count: real.length } });
+        const draft = review.length ? { ...current.draft, entries: [...current.draft.entries, ...review] } : current.draft;
+        return { ...current, history: recorded ? [...current.history, ...result.rows] : current.history, draft, prefs };
+      });
+      if (!saved) {
+        inboxPending = [...batch, ...inboxPending];
+        return;
+      }
+    }
+    batch.forEach(message => inboxHandled.add(message.id));
+    await inbox.remove(batch.map(message => message.id)).catch(error => {
+      console.warn('[mox 1] Could not clear the iPhone inbox', error?.code || error?.name);
+    });
+    if (tests.length) {
+      $('iphoneTestResult').textContent = '✓ الربط شغال: رسالة التجربة وصلت لحسابك.';
+      notify('✓ رسالة التجربة وصلت من الآيفون. الربط شغال.');
+    }
+    if (recorded || review.length) {
+      renderBalance();
+      if (activeTab === 'history') renderHistory();
+      if (activeTab === 'results') renderResults();
+      $('resultCount').textContent = state.draft.entries.length;
+      $('resultCount').hidden = !state.draft.entries.length;
+      notify(`📩 اتسجلت ${recorded} عملية خصم من رسائل الآيفون${review.length ? ` و${review.length} محتاجة مراجعة في النتائج` : ''}.`);
+      if (window.parent !== window && recorded) parent.postMessage({ type: 'mox1:recorded', count: recorded }, location.origin);
+    }
+    renderIphoneStatus();
+  } catch (error) {
+    console.warn('[mox 1] iPhone inbox processing failed', error);
+  } finally {
+    inboxBusy = false;
+    if (inboxPending.length) processInbox();
+  }
+}
+
+let inboxKey = '';
+const inboxToken = () => inboxKey && inbox ? `${inbox.uid}.${inboxKey}` : '';
+
+function renderIphoneStatus() {
+  const status = $('iphoneStatus');
+  const last = state.prefs.inboxLast;
+  if (!cloud) status.textContent = 'محتاج تسجيل دخول بحساب Google عشان الرسائل توصل لحسابك.';
+  else if (!inboxKey) status.textContent = 'اربط الآيفون مرة واحدة، وكل رسالة خصم توصلك تتسجل هنا لوحدها.';
+  else status.textContent = last ? `✓ مربوط · آخر رسائل وصلت ${relativeAge(last.at)}` : '✓ مربوط · مستني أول رسالة من الآيفون';
+  $('openIphone').textContent = inboxKey ? 'إعدادات الربط' : 'ربط الآيفون';
+}
+
+function renderIphoneDialog() {
+  $('iphoneNeedsLogin').hidden = Boolean(inbox);
+  $('iphoneSteps').hidden = !inbox;
+  const token = inboxToken();
+  $('iphoneToken').hidden = !token;
+  $('iphoneToken').textContent = token;
+  $('copyToken').hidden = !token;
+  $('makeToken').textContent = token ? 'تغيير الرمز' : 'إنشاء رمز الربط';
+  $('iphoneTokenHint').textContent = token
+    ? 'ده رمزك. لو غيّرته لازم تحط الجديد في الاختصار. متبعتهوش لحد.'
+    : 'اعمل رمز خاص بيك. أي حد معاه الرمز يقدر يبعت رسائل لسجلك، فمتبعتهوش لحد.';
+  $('iphoneUrl').textContent = INBOX_URL;
+  $('testIphone').disabled = !token;
+}
+
+async function openIphone() {
+  renderIphoneDialog();
+  showDialog($('iphoneDialog'));
+  if (inbox && !inboxKey) {
+    inboxKey = await inbox.readKey().catch(() => '');
+    renderIphoneDialog();
+    renderIphoneStatus();
+  }
+}
+
+async function makeToken() {
+  if (!inbox) return;
+  if (inboxKey && !confirm('تغيير الرمز هيوقف الاختصار القديم لحد ما تحط الرمز الجديد فيه. تكمل؟')) return;
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const key = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  try {
+    await inbox.saveKey(key);
+    inboxKey = key;
+    renderIphoneDialog();
+    renderIphoneStatus();
+    $('iphoneTestResult').textContent = 'اتعمل الرمز. انسخه وحطه في الاختصار.';
+  } catch (error) {
+    $('iphoneTestResult').textContent = `تعذّر حفظ الرمز (${error?.code || 'unknown'}). اتأكد من الإنترنت وحاول تاني.`;
+  }
+}
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    $('iphoneTestResult').textContent = `✓ اتنسخ ${label}.`;
+  } catch {
+    $('iphoneTestResult').textContent = `انسخ ${label} يدوي من المربع.`;
+  }
+}
+
+async function testIphone() {
+  const token = inboxToken();
+  if (!token) return;
+  $('testIphone').disabled = true;
+  $('iphoneTestResult').textContent = 'بنبعت رسالة تجربة…';
+  try {
+    const response = await fetch(INBOX_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, text: EXAMPLE.split('\n\n')[0], test: true })
+    });
+    const body = await response.json().catch(() => ({}));
+    $('iphoneTestResult').textContent = response.ok
+      ? 'اتبعتت. مستنيين توصل لحسابك…'
+      : body.message || 'الموقع مردش. لو بتجرب على localhost، التجربة بتشتغل على الموقع المرفوع بس.';
+  } catch {
+    $('iphoneTestResult').textContent = 'تعذّر الاتصال. التجربة بتشتغل على الموقع المرفوع (mox-v4.vercel.app).';
+  } finally {
+    $('testIphone').disabled = false;
   }
 }
 
@@ -765,11 +1240,14 @@ function bindEvents() {
     };
   }
   for (const button of $$('[data-period]')) button.onclick = () => { setPeriod(button.dataset.period); renderHistory(); };
-  $('historySearch').oninput = $('historyType').onchange = () => { pages.history = 1; renderHistory(); };
+  $('historySearch').oninput = $('historyType').onchange = $('historySort').onchange = () => { pages.history = 1; renderHistory(); };
   for (const id of ['historyFrom', 'historyTo']) $(id).onchange = () => { markPeriod('custom'); pages.history = 1; renderHistory(); };
   $('historyList').onclick = event => {
     const button = event.target.closest('[data-delete]');
     if (button) deleteEntries(state.history.filter(row => row.id === button.dataset.delete), 'عملية واحدة');
+    const edit = event.target.closest('[data-edit]');
+    const row = edit && state.history.find(item => item.id === edit.dataset.edit);
+    if (row) openManual('edit', row);
   };
   $('undoDelete').onclick = undoDelete;
   $('undoBatch').onclick = () => {
@@ -790,6 +1268,47 @@ function bindEvents() {
     download(`mox1-backup-${dayISO()}.json`, JSON.stringify(createBackup(state), null, 2), 'application/json');
   };
   $('exportCsv').onclick = exportHistoryCsv;
+  document.addEventListener('click', async event => {
+    if (event.target.closest('[data-copy-checkpoint]')) copyCheckpoint();
+    if (event.target.closest('[data-show-last]')) showLastDeduct();
+    const gap = event.target.closest('[data-dismiss-gap]');
+    if (gap && await savePrefs(prefs => ({ dismissedGaps: [...prefs.dismissedGaps, gap.dataset.dismissGap] }))) renderBalance();
+  });
+
+  $('convertAndSave').onclick = () => convertMessages(null, { autoSave: true });
+  $('floatSaveButton').onclick = saveSelection;
+  $('saveType').onchange = () => updateSelection();
+  $('alertForm').onsubmit = async event => {
+    event.preventDefault();
+    const value = $('lowBalanceInput').value.trim();
+    if (!await savePrefs(() => ({ lowBalance: value === '' ? null : Number(value) }))) return;
+    renderBalance();
+    notify(value === '' ? 'اتلغى تنبيه الرصيد.' : `هنبّهك لما الرصيد يقل عن ${money(Number(value))} ريال.`);
+  };
+
+  $('openIphone').onclick = openIphone;
+  $('closeIphone').onclick = () => $('iphoneDialog').close();
+  $('makeToken').onclick = makeToken;
+  $('copyToken').onclick = () => copyText(inboxToken(), 'الرمز');
+  $('copyUrl').onclick = () => copyText(INBOX_URL, 'الرابط');
+  $('copyRules').onclick = async () => {
+    try {
+      const response = await fetch(new URL('../firestore.rules', location.href), { cache: 'no-store' });
+      if (!response.ok) throw new Error('rules unavailable');
+      await copyText(await response.text(), 'القواعد');
+    } catch {
+      $('iphoneTestResult').textContent = 'تعذّر تحميل القواعد. انسخها من ملف firestore.rules في المشروع.';
+    }
+  };
+  $('testIphone').onclick = testIphone;
+
+  const host = window.frameElement ? parent : window;
+  host.addEventListener('scroll', placeFloatingSave, { passive: true });
+  host.addEventListener('resize', placeFloatingSave);
+  window.addEventListener('pagehide', () => {
+    host.removeEventListener('scroll', placeFloatingSave);
+    host.removeEventListener('resize', placeFloatingSave);
+  }, { once: true });
 }
 
 async function start() {
@@ -810,6 +1329,7 @@ async function start() {
   $('resultCount').hidden = !state.draft.entries.length;
   bindEvents();
   renderCloudStatus();
+  renderIphoneStatus();
   if (cloud) {
     const resumeCloud = () => { renderCloudStatus(); connectCloud(); flushCloud(); };
     window.addEventListener('online', resumeCloud);
@@ -819,12 +1339,16 @@ async function start() {
       clearTimeout(cloudRetry);
       cloudUnsubscribe?.();
       cloudUnsubscribe = null;
+      inboxUnsubscribe?.();
+      inboxUnsubscribe = null;
       if (event.persisted) cloudReady = false;
     });
     window.addEventListener('pageshow', event => {
-      if (event.persisted) { cloudStopped = false; resumeCloud(); }
+      if (event.persisted) { cloudStopped = false; resumeCloud(); connectInbox(); }
     });
     connectCloud();
+    connectInbox();
+    inbox?.readKey().then(key => { inboxKey = key; renderIphoneStatus(); }).catch(() => {});
   }
 }
 

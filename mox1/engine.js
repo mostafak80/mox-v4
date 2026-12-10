@@ -39,6 +39,70 @@ export const dateLabel = value => {
   return value && !Number.isNaN(date.getTime()) ? formatDate.format(date) : value || '—';
 };
 
+const pad2 = value => String(value).padStart(2, '0');
+const operationCache = new WeakMap();
+
+function validMoment(year, month, day, hour = 0, minute = 0, second = 0) {
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const date = new Date(year, month - 1, day, hour, minute, second);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
+}
+
+// Reads bank-message dates (20/05/26 22:07) and form dates (2026-05-20 22:07).
+export function parseOperationDate(value) {
+  const text = normalizeText(value);
+  if (!text) return null;
+  let match = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(text);
+  let year, month, day;
+  if (match) [, year, month, day] = match.map(Number);
+  else {
+    match = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:[ \t,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(text);
+    if (!match) return null;
+    [, day, month, year] = match.map(Number);
+    if (year < 100) year += 2000;
+  }
+  const hasTime = match[4] !== undefined;
+  let hour = hasTime ? Number(match[4]) : 0;
+  const suffix = hasTime ? text.slice(match[0].length).trim() : '';
+  if (hour <= 12 && /^(?:pm|م|مساء)/i.test(suffix)) hour = hour % 12 + 12;
+  else if (hour === 12 && /^(?:am|ص|صباح)/i.test(suffix)) hour = 0;
+  const date = validMoment(year, month, day, hour, hasTime ? Number(match[5]) : 0, hasTime ? Number(match[6] || 0) : 0);
+  return date ? { time: date.getTime(), day: dayISO(date), hasTime } : null;
+}
+
+// The moment an entry happened: its bank/manual operation date, else the time it was saved.
+export function operationMoment(row) {
+  if (!row || typeof row !== 'object') return { time: 0, day: '', hasTime: false, fromSave: true };
+  const cached = operationCache.get(row);
+  if (cached) return cached;
+  const saved = new Date(row.savedAt);
+  const savedValid = !Number.isNaN(saved.getTime());
+  const parsed = parseOperationDate(row.operationDate ?? row.date);
+  const moment = parsed ? { ...parsed, fromSave: false }
+    : savedValid ? { time: saved.getTime(), day: dayISO(saved), hasTime: true, fromSave: true }
+      : { time: 0, day: row.savedDay || '', hasTime: false, fromSave: true };
+  operationCache.set(row, moment);
+  return moment;
+}
+
+export function compareOperations(a, b) {
+  return operationMoment(a).time - operationMoment(b).time
+    || String(a.savedAt || '').localeCompare(String(b.savedAt || ''));
+}
+
+export function latestOperation(history, type = 'deduct') {
+  let latest = null;
+  for (const row of history) {
+    if (row.type === type && (!latest || compareOperations(row, latest) > 0)) latest = row;
+  }
+  return latest;
+}
+
+export const operationDateText = moment => {
+  const date = new Date(moment.time);
+  return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${date.getFullYear()}${moment.hasTime ? ` ${pad2(date.getHours())}:${pad2(date.getMinutes())}` : ''}`;
+};
+
 function currencyCode(value) {
   const code = String(value).toUpperCase();
   if (/ين|يابان|^(JPY|JPN|YEN)$/.test(code)) return 'JPY';
@@ -50,9 +114,74 @@ function readField(text, label) {
   return pattern.exec(text)?.[1].trim() || '';
 }
 
+// The number exactly as the bank wrote it ("21", "0.00"), before any conversion.
+function readRawAmount(text, label) {
+  return /^[+-]?\d[\d,]*(?:\.\d+)?/.exec(readField(text, label))?.[0] ?? null;
+}
+
 function readAmount(text, label) {
-  const field = readField(text, label);
-  return number(/^[+-]?\d[\d,]*(?:\.\d+)?/.exec(field)?.[0]);
+  return number(readRawAmount(text, label));
+}
+
+const FEE_LABEL = 'رسوم[ \\t]+العملية';
+const VAT_LABEL = 'ضريبة[ \\t]+القيمة[ \\t]+المضافة';
+const TOTAL_LABEL = '[إا]جمال[يى][ \\t]+المبلغ[ \\t]+المستحق';
+const RATE_LABEL = 'سعر[ \\t]+تحويل[ \\t]+العملات';
+
+// KRW and JPY messages sometimes drop the decimal point from the SAR fee, VAT and
+// total ("21" for 0.21, "1084" for 10.84). Only these currencies are checked.
+export const DECIMAL_CHECK_CURRENCIES = new Set(['KRW', 'JPY']);
+const toCents = value => Math.round(value * 100);
+
+function centCandidates(raw) {
+  const text = String(raw ?? '').replace(/,/g, '').trim();
+  if (!/^\d+(?:\.\d+)?$/.test(text)) throw new Error('invalid_amount');
+  const value = Number(text);
+  const values = [toCents(value)];
+  if (!text.includes('.')) values.push(toCents(value / 100));
+  return [...new Set(values)];
+}
+
+/**
+ * Checks a KRW/JPY message against its own exchange rate:
+ * foreign amount × rate + fee + VAT must equal the total, in halalas. A value
+ * written without a decimal point may be read as-is or as hundredths; it is
+ * corrected only when exactly one reading balances. The foreign amount, the
+ * rate and the remaining balance are never changed. Anything else is flagged.
+ */
+export function checkForeignAmounts(row) {
+  const raw = row.amounts_raw || {};
+  // Without the bank's rate and total there is nothing to check against: the row keeps its existing handling.
+  if (!DECIMAL_CHECK_CURRENCIES.has(row.currency) || row.exchange_rate === null || row.exchange_rate === undefined
+    || raw.total === null || raw.total === undefined) return row;
+  try {
+    const amount = number(row.amount);
+    const rate = number(row.exchange_rate);
+    if (!(amount > 0) || !(rate > 0)) throw new Error('invalid_conversion');
+    const base = toCents(amount * rate);
+    const matches = [];
+    for (const fee of centCandidates(raw.fee ?? '0.00')) {
+      for (const vat of centCandidates(raw.vat ?? '0.00')) {
+        for (const total of centCandidates(raw.total)) {
+          if (base + fee + vat === total) matches.push({ fee, vat, total });
+        }
+      }
+    }
+    if (matches.length !== 1) throw new Error(matches.length ? 'ambiguous' : 'no_match');
+    const [{ fee, vat, total }] = matches;
+    const corrected = fee / 100 !== row.operation_fee_sar || vat / 100 !== row.vat_sar || total / 100 !== row.due_sar;
+    return {
+      ...row,
+      converted_sar: base / 100,
+      operation_fee_sar: fee / 100,
+      vat_sar: vat / 100,
+      due_sar: total / 100,
+      due_sar_source: corrected ? 'bank_message_corrected' : 'bank_message',
+      amount_check: corrected ? 'corrected' : 'validated'
+    };
+  } catch (error) {
+    return { ...row, due_sar: null, due_sar_source: 'needs_review', amount_check: 'needs_review', review_reason: error.message };
+  }
 }
 
 function splitMessages(text) {
@@ -90,9 +219,11 @@ function parseMessage(text) {
     channel,
     country: readField(text, 'الدولة|country'),
     fx_fee: readAmount(text, 'رسوم[ \\t]+تحويل[ \\t]+العملات'),
-    vat_sar: readAmount(text, 'ضريبة[ \\t]+القيمة[ \\t]+المضافة'),
-    operation_fee_sar: readAmount(text, 'رسوم[ \\t]+العملية'),
-    due_sar: readAmount(text, '[إا]جمال[يى][ \\t]+المبلغ[ \\t]+المستحق'),
+    exchange_rate: readAmount(text, RATE_LABEL),
+    vat_sar: readAmount(text, VAT_LABEL),
+    operation_fee_sar: readAmount(text, FEE_LABEL),
+    due_sar: readAmount(text, TOTAL_LABEL),
+    amounts_raw: { fee: readRawAmount(text, FEE_LABEL), vat: readRawAmount(text, VAT_LABEL), total: readRawAmount(text, TOTAL_LABEL) },
     remaining_balance_sar: readAmount(text, 'الرصيد[ \\t]+المتبق[يى]'),
     raw: text
   };
@@ -105,13 +236,22 @@ export function identity(row) {
   ]);
 }
 
+// Two KRW/JPY messages with the same amount, card, time and merchant are still two
+// purchases when the bank balance after each one differs.
+export function messageKey(row) {
+  const key = identity(row);
+  const balance = number(row.remaining_balance_sar ?? row.remainingBalanceSAR);
+  return DECIMAL_CHECK_CURRENCIES.has(String(row.currency).toUpperCase()) && balance !== null
+    ? JSON.stringify([key, round(balance)]) : key;
+}
+
 export function parseMessages(raw) {
   const entries = [];
   const skipped = [];
   const seen = new Map();
   let previous = null;
   for (const block of splitMessages(normalizeText(raw))) {
-    const row = parseMessage(block);
+    let row = parseMessage(block);
     if (!row) {
       skipped.push(block);
       previous = null;
@@ -119,13 +259,14 @@ export function parseMessages(raw) {
     }
     row.due_sar_original = row.due_sar;
     row.due_sar_source = row.due_sar === null ? 'formula' : 'bank_message';
+    row = checkForeignAmounts(row);
     const lastBalance = previous?.remaining_balance_sar;
-    if (row.currency === 'JPY' && row.card && row.card === previous?.card && row.account === previous.account
+    if (row.currency === 'JPY' && !row.amount_check && row.card && row.card === previous?.card && row.account === previous.account
       && Number.isFinite(lastBalance) && Number.isFinite(row.remaining_balance_sar) && lastBalance > row.remaining_balance_sar) {
       row.due_sar = round(lastBalance - row.remaining_balance_sar);
       row.due_sar_source = 'balance_diff_jpy';
     }
-    const signature = identity(row);
+    const signature = messageKey(row);
     row.duplicateCount = (seen.get(signature) || 0) + 1;
     row.isDuplicate = row.duplicateCount > 1;
     seen.set(signature, row.duplicateCount);
@@ -151,7 +292,7 @@ export function calculate(row, settings, rates) {
   const amount = number(row.amount);
   const rate = rates[row.currency];
   const usd = amount > 0 && rate > 0 ? amount / (row.currency === 'IQD' ? 10 : 1) / rate : null;
-  const fixed = number(row.due_sar) ?? (amount > 0 ? fixedSAR(amount, row.currency, settings.egpPerUsd) : null);
+  const fixed = row.amount_check === 'needs_review' ? null : number(row.due_sar) ?? (amount > 0 ? fixedSAR(amount, row.currency, settings.egpPerUsd) : null);
   return {
     ...row,
     fixed_sar: fixed,

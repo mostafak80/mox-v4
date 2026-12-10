@@ -6,7 +6,7 @@ const historyFields = [
   'amount', 'currency', 'card', 'account', 'channel', 'country', 'liveEGP', 'liveSAR',
   'fixedEGP', 'fixedSAR', 'sarToEGPRate', 'fxFee', 'vatSAR', 'operationFeeSAR', 'dueSAR',
   'dueSAROriginal', 'dueSARSource', 'remainingBalanceSAR', 'duplicateCount', 'duplicateKey',
-  'isDuplicate', 'manualId', 'restoredAt'
+  'isDuplicate', 'manualId', 'restoredAt', 'editedAt'
 ];
 
 export function compareRevision(a, b) {

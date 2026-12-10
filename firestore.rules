@@ -4,5 +4,21 @@ service cloud.firestore {
     match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+
+    // The iPhone Shortcut (through /api/mox1-inbox) may only add a bank message,
+    // and only with the key the signed-in owner saved in mox1Config/inbox.
+    match /users/{userId}/mox1Inbox/{messageId} {
+      allow create: if request.resource.data.keys().hasOnly(['text', 'key', 'receivedAt', 'source'])
+        && request.resource.data.keys().hasAll(['text', 'key', 'receivedAt', 'source'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 3000
+        && request.resource.data.source in ['shortcut', 'test']
+        && request.resource.data.receivedAt is string
+        && request.resource.data.key is string
+        && request.resource.data.key.size() >= 24
+        && exists(/databases/$(database)/documents/users/$(userId)/mox1Config/inbox)
+        && get(/databases/$(database)/documents/users/$(userId)/mox1Config/inbox).data.key == request.resource.data.key;
+    }
   }
 }

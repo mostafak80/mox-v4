@@ -465,7 +465,7 @@ import {
         mox1FrameObserver = new ResizeObserver(resizeMox1Frame);
         mox1FrameObserver.observe(workspace);
       };
-      frame.src = './mox1/index.html?v=24';
+      frame.src = './mox1/index.html?v=26';
     }
     resizeMox1Frame();
   }
@@ -488,6 +488,29 @@ import {
     updateMobileHeader();
     window.scrollTo({top:0,behavior:'instant'});
   }
+  // mox 1 reports its balance and missing bank messages so the nav can flag them.
+  // lastMox1Status: { balance (SAR), lowBalance, gaps } once mox 1 has loaded, else null.
+  let lastMox1Status = null;
+  function setMox1Badge(status) {
+    if (!status) lastMox1Status = null;
+    const alert = status?.lowBalance ? 'رصيد mox 1 قليل' : status?.gaps ? 'فيه رسالة خصم ناقصة في mox 1' : '';
+    for (const button of $$('[data-view="mox1"]')) {
+      button.classList.toggle('mox1-alert', Boolean(alert));
+      if (alert) button.setAttribute('title', alert);
+      else button.removeAttribute('title');
+    }
+  }
+  window.addEventListener('message', event => {
+    if (event.origin !== location.origin || event.source !== $('mox1Frame')?.contentWindow) return;
+    if (event.data?.type === 'mox1:status') { lastMox1Status = event.data; setMox1Badge(event.data); }
+    if (event.data?.type === 'mox1:recorded' && !$('view-mox1').classList.contains('active')) {
+      toast(`📩 اتسجلت ${event.data.count} عملية خصم من رسائل الآيفون في mox 1.`);
+    }
+  });
+  // Following a #mox1 link while the app is already open switches to mox 1.
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#mox1' && state && !$('view-mox1')?.classList.contains('active')) goView('mox1');
+  });
   function setSettingsTab(tab) {
     $$('.settings-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
     $$('.settings-pane').forEach(p=>p.classList.toggle('active',p.id===`settings-${tab}`));
@@ -1001,7 +1024,7 @@ import {
 
   function addToQuickCart(id, render=true){ if(quickCartSaving)return;const p=state.presets.find(x=>x.id===id&&x.active!==false);if(!p)return;const row=quickCart.find(x=>x.id===id);if(row)row.quantity++;else quickCart.push({id:p.id,item:p.item,offer:p.offer,paid:p.paid,deducted:p.deducted,quantity:1});if(render){renderQuickCart(id);syncOfferCartCounts();} }
   function syncOfferCartCounts(){
-    $$('#recentPresets [data-preset-id], #mobCartPresetsGrid [data-preset-id]').forEach(button=>{
+    $$('#recentPresets [data-preset-id], #mobCartPresetsGrid [data-preset-id], #mobTopPresetsRow [data-preset-id]').forEach(button=>{
       const count=quickCart.find(row=>row.id===button.dataset.presetId)?.quantity||0;
       button.classList.toggle('in-cart',count>0);
       const badge=button.querySelector('.offer-cart-count, .mob-preset-cart-badge');
@@ -1044,14 +1067,16 @@ import {
     if (mobFloatBadge) mobFloatBadge.textContent = t.count;
 
     const mobFloatCount = $('mobFloatingCartCount');
-    if (mobFloatCount) mobFloatCount.textContent = t.count ? `${fmt(t.count,0)} شحنة في السلة` : 'سلة العمليات فارغة';
+    if (mobFloatCount) mobFloatCount.textContent = t.count ? `الإجمالي ${fmt(t.income)} EGP` : 'سلة العمليات فارغة';
 
     const mobFloatProfit = $('mobFloatingCartProfit');
-    if (mobFloatProfit) mobFloatProfit.textContent = `الربح المتوقع: ${fmt(t.income - t.cost)} EGP`;
+    if (mobFloatProfit) mobFloatProfit.textContent = `${fmt(t.count,0)} شحنة · ربح ${fmt(t.income - t.cost)}`;
 
     const mobFloatBar = $('mobFloatingCartBar');
     if (mobFloatBar) {
-      mobFloatBar.classList.toggle('visible', t.count > 0 && mobileInputTab === 'cart');
+      const barVisible = t.count > 0 && mobileInputTab === 'cart';
+      mobFloatBar.classList.toggle('visible', barVisible);
+      mobFloatBar.inert = !barVisible;
     }
 
     const mobSheetSummary = $('mobSheetCartSummary');
@@ -3325,6 +3350,17 @@ import {
 
   function bindMobileWorkspace() {
     for (const button of $$('[data-mob-input-tab]')) button.onclick = () => setMobileInputTab(button.dataset.mobInputTab);
+    $$('[data-day-close]').forEach(button => { button.onclick = openDayClose; });
+    $('dayCloseShareBtn').onclick = shareDayClose;
+    $('mobTopPresetsRow').onclick = event => {
+      const chip = event.target.closest('[data-preset-id]');
+      if (!chip || quickCartSaving) return;
+      addToQuickCart(chip.dataset.presetId);
+      const badge = chip.querySelector('.mob-preset-cart-badge');
+      if (badge && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        badge.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 200 });
+      }
+    };
     $('mobActionAddBtn').onclick = () => openCashier();
     $('mobActionWalletBtn').onclick = () => openCashier('wallet');
     $('mobActionAmountBtn').onclick = () => openCashier('amount');
@@ -3942,6 +3978,114 @@ import {
     });
   }
 
+  // Most used offers for the mobile cashier: favorites first, then by units sold in the last 30 days.
+  // Transactions do not store a preset id, so they are matched to presets by service + offer name.
+  function mostUsedPresets(limit = 6) {
+    const active = state.presets.filter(p => p.active !== false);
+    const key = (item, offer) => `${normalizePresetText(item)}|${normalizePresetText(offer)}`;
+    const picked = [];
+    for (const id of state.settings.favoritePresets || []) {
+      const preset = active.find(p => p.id === id);
+      if (preset && !picked.includes(preset)) picked.push(preset);
+    }
+    const since = localDateISO(addDays(new Date(), -30));
+    const used = new Map();
+    for (const tx of rangeRows(since, todayISO())) used.set(key(tx.item, tx.offer), (used.get(key(tx.item, tx.offer)) || 0) + qty(tx.quantity));
+    const ranked = active
+      .map(preset => ({ preset, units: used.get(key(preset.item, preset.offer)) || 0 }))
+      .filter(entry => entry.units > 0 && !picked.includes(entry.preset))
+      .sort((a, b) => b.units - a.units);
+    return picked.concat(ranked.map(entry => entry.preset)).slice(0, limit);
+  }
+
+  function renderMobileTopPresets() {
+    const box = $('mobTopPresets'), row = $('mobTopPresetsRow');
+    if (!box || !row) return;
+    const presets = mobileCartBulkMode ? [] : mostUsedPresets();
+    box.classList.toggle('hidden', !presets.length);
+    if (!presets.length) { row.innerHTML = ''; return; }
+    const favorites = new Set(state.settings.favoritePresets || []);
+    row.innerHTML = presets.map(p => {
+      const count = quickCart.find(r => r.id === p.id)?.quantity || 0;
+      return `<button type="button" class="mob-top-chip ${count > 0 ? 'in-cart' : ''}" data-preset-id="${esc(p.id)}" ${quickCartSaving ? 'disabled' : ''} aria-label="إضافة ${esc(p.item)} ${esc(p.offer)} للسلة، ${fmt(p.paid)} جنيه" style="--service-color:${serviceColor(p.item)}">
+        <span class="mob-top-chip-service">${favorites.has(p.id) ? '★ ' : ''}${esc(p.item)}</span>
+        <b class="mob-top-chip-offer">${esc(p.offer)}</b>
+        <span class="mob-top-chip-price">${fmt(p.paid)} EGP</span>
+        <span class="mob-preset-cart-badge" aria-label="عدد الشحنات">${count || '＋'}</span>
+      </button>`;
+    }).join('');
+  }
+
+  // End-of-day close: a read-only summary built from the same statsForRange() the Today view uses.
+  function dayCloseSummary() {
+    const date = todayISO();
+    const stats = statsForRange(date, date);
+    const services = new Map();
+    for (const tx of stats.rows) {
+      const name = tx.item || 'غير محدد';
+      const f = txFinancials(tx);
+      const entry = services.get(name) || { name, count: 0, income: 0, profit: 0 };
+      entry.count += f.quantity; entry.income += f.income; entry.profit += f.profit;
+      services.set(name, entry);
+    }
+    const balance = lastMox1Status?.balance;
+    return {
+      date, stats,
+      services: [...services.values()].sort((a, b) => b.income - a.income),
+      mox: typeof balance === 'number' && Number.isFinite(balance) ? balance : null
+    };
+  }
+
+  function dayCloseText(c = dayCloseSummary()) {
+    const { stats } = c;
+    const lines = [`تقفيلة اليوم — ${fullDateLabel(c.date)}`, '',
+      `الدخل: ${fmt(stats.income)} ج.م`,
+      `مصروف العمليات: ${fmt(stats.cost)} ج.م`];
+    if (stats.variable + stats.fixed > 0) lines.push(`مصروفات أخرى: ${fmt(stats.variable + stats.fixed)} ج.م`);
+    lines.push(`صافي الربح: ${fmt(stats.profit)} ج.م`, `عدد العمليات: ${fmt(stats.count, 0)}`);
+    if (c.services.length) {
+      lines.push('', 'حسب الخدمة:');
+      for (const s of c.services) lines.push(`• ${s.name}: ${fmt(s.count, 0)} عملية · دخل ${fmt(s.income)} · ربح ${fmt(s.profit)}`);
+    }
+    if (c.mox !== null) lines.push('', `رصيد mox 1: ${fmt(c.mox)} ر.س`);
+    return lines.join('\n');
+  }
+
+  function openDayClose() {
+    const c = dayCloseSummary(), { stats } = c;
+    $('dayCloseDate').textContent = fullDateLabel(c.date);
+    const cell = (label, value, unit, cls = '') => `<div class="day-close-cell ${cls}"><span>${label}</span><strong>${value}</strong><small>${unit}</small></div>`;
+    $('dayCloseBody').innerHTML = `
+      <div class="day-close-grid">
+        ${cell('الدخل', fmt(stats.income), 'EGP', 'income')}
+        ${cell('مصروف العمليات', fmt(stats.cost), 'EGP', 'cost')}
+        ${cell('صافي الربح', fmt(stats.profit), 'EGP', `profit${stats.profit < 0 ? ' negative' : ''}`)}
+        ${cell('عدد العمليات', fmt(stats.count, 0), 'عملية')}
+      </div>
+      ${stats.variable + stats.fixed > 0 ? `<p class="day-close-note">الربح بعد خصم مصروفات أخرى ${fmt(stats.variable + stats.fixed)} EGP.</p>` : ''}
+      ${c.services.length ? `<h4 class="day-close-sub">حسب الخدمة</h4>
+      <ul class="day-close-list">${c.services.map(s => `<li style="--service-color:${serviceColor(s.name)}"><span class="day-close-name"><i aria-hidden="true"></i>${esc(s.name)}</span><span class="day-close-meta">${fmt(s.count, 0)} عملية · دخل ${fmt(s.income)} · ربح ${fmt(s.profit)}</span></li>`).join('')}</ul>`
+        : '<div class="empty-state">لا توجد عمليات اليوم لحد دلوقتي.</div>'}
+      ${c.mox !== null ? `<div class="day-close-mox"><span>رصيد mox 1</span><strong>${fmt(c.mox)} SAR</strong></div>` : ''}`;
+    $('dayCloseShareBtn').disabled = false;
+    const dialog = $('dayCloseDialog');
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function shareDayClose() {
+    const text = dayCloseText();
+    if (navigator.share) {
+      try { await navigator.share({ text }); return; }
+      catch (error) { if (error?.name === 'AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('تم نسخ التقفيلة. تقدر تلصقها في أي محادثة.');
+    } catch {
+      toast('تعذر المشاركة أو النسخ على الجهاز ده.', 'error');
+    }
+  }
+
   function renderMobileCashier() {
     if (!matchMedia('(max-width: 900px)').matches) return;
     const grid = $('mobCartPresetsGrid');
@@ -4044,6 +4188,7 @@ import {
       });
     }
 
+    renderMobileTopPresets();
     updateCartSummary();
   }
 
@@ -4125,6 +4270,7 @@ import {
         mox1FrameObserver?.disconnect();
         $('mox1Frame').mox1Cloud = null;
         $('mox1Frame').removeAttribute('src');
+        setMox1Badge(null);
       }
       DB_NAME = databaseName;
 
@@ -4302,12 +4448,12 @@ import {
       renderSyncStatus();
       renderReportRangeButtons();
       reportRangeQuick('month');
-      const launchCashier = matchMedia('(max-width: 900px), (hover: none) and (pointer: coarse)').matches;
-      if (launchCashier) {
-        setCashierTab('cart');
-        setMobileInputTab('cart');
-      }
-      goView(location.hash === '#mox1' ? 'mox1' : launchCashier ? 'add' : state.settings.lastView || 'today');
+      // Every launch opens on the cashier with the cart showing (phone and desktop); #mox1 links still open mox 1.
+      setCashierTab('cart');
+      setMobileInputTab('cart');
+      goView(location.hash === '#mox1' ? 'mox1' : 'add');
+      // Signed in: load mox 1 quietly so iPhone messages are recorded while any screen is open.
+      if (getCurrentUser()) setTimeout(() => { if (!$('mox1Frame').hasAttribute('src')) openMox1(); }, 1200);
 
       // Date pill.
       const todayPill = $('todayPill');

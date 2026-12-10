@@ -8,8 +8,8 @@
   <title>mox 1 | التحويل وسجل الرصيد</title>
   <link rel="icon" href="../assets/logo.png">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=24">
-  <script type="module" src="./app.js?v=24"></script>
+  <link rel="stylesheet" href="./style.css?v=26">
+  <script type="module" src="./app.js?v=26"></script>
 </head>
 <body>
   <main id="mox1Workspace" class="workspace" inert>
@@ -22,6 +22,8 @@
       <div class="hero-balance">
         <span>الرصيد الحالي</span>
         <strong id="heroBalance" dir="ltr">0.00 <small>SAR</small></strong>
+        <p id="heroLastDeduct" class="hero-last" hidden></p>
+        <p id="heroAlert" class="hero-alert" role="status" hidden></p>
         <button type="button" data-open-tab="history">عرض سجل الرصيد</button>
       </div>
     </header>
@@ -63,6 +65,7 @@
             <div><h2>رسائل البنك</h2><p>الصق الرسائل كلها مرة واحدة. تقدر تراجع كل عملية قبل ما تحفظها.</p></div>
             <button class="button secondary" type="button" id="pasteMessages">لصق الرسائل</button>
           </div>
+          <div id="convertCheckpoint" class="checkpoint" hidden></div>
           <label class="sr-only" for="messages">نص رسائل البنك</label>
           <textarea id="messages" maxlength="300000" placeholder="الصق هنا رسائل الشراء اللي وصلتك من البنك…" spellcheck="false" autocomplete="off"></textarea>
           <div class="compose-meta">
@@ -71,10 +74,16 @@
           </div>
           <div class="actions">
             <button class="button primary" type="submit">تحويل الرسائل</button>
+            <button class="button secondary" type="button" id="convertAndSave">حوّل واحفظ كخصم</button>
             <button class="button secondary" type="button" id="loadExample">جرّب مثال</button>
           </div>
         </form>
         <aside class="entry-tools">
+          <div class="card shortcut iphone-card">
+            <h2>رسائل البنك أوتوماتيك من الآيفون</h2>
+            <p id="iphoneStatus">اربط الآيفون مرة واحدة، وكل رسالة خصم توصلك تتسجل هنا لوحدها.</p>
+            <button class="button primary" type="button" id="openIphone">ربط الآيفون</button>
+          </div>
           <div class="card shortcut">
             <h2>إدخال بدون رسالة</h2>
             <p>أضف عملية بعملة مختلفة، أو سجّل إضافة أو خصم مباشر بالريال.</p>
@@ -93,6 +102,7 @@
     <section id="pane-results" role="tabpanel" aria-labelledby="tab-results" hidden>
       <div id="resultEmpty" class="card empty"><h2>لسه مفيش نتائج</h2><p>حوّل رسائل البنك أو ضيف عملية يدويًا.</p><button class="button secondary" type="button" data-open-tab="convert">فتح التحويل</button></div>
       <div id="resultContent" class="stack" hidden>
+        <p id="resultCheckpoint" class="checkpoint-note" role="status" hidden></p>
         <div class="metrics" aria-label="إجماليات العمليات المختارة">
           <div class="metric highlight"><span>المختار بالريال الثابت</span><strong id="selectedSar" dir="ltr">0.00 <small>SAR</small></strong></div>
           <div class="metric"><span>يعادل بالجنيه الثابت</span><strong id="selectedEgp" dir="ltr">0.00 <small>EGP</small></strong></div>
@@ -127,6 +137,8 @@
 
     <section id="pane-history" role="tabpanel" aria-labelledby="tab-history" hidden>
       <div class="stack">
+        <section id="lastDeduct" class="card spotlight" aria-labelledby="lastDeductTitle"></section>
+        <section id="gapPanel" class="card gaps" aria-labelledby="gapTitle" hidden></section>
         <div class="metrics" aria-label="ملخص سجل الرصيد">
           <div class="metric highlight"><span>الرصيد الحالي</span><strong id="historyBalance" dir="ltr">0.00 <small>SAR</small></strong></div>
           <div class="metric"><span>إجمالي الإضافات</span><strong id="historyAdded" dir="ltr">0.00 <small>SAR</small></strong></div>
@@ -138,8 +150,9 @@
             <button class="button primary" type="button" data-open-manual="balance">إضافة أو خصم رصيد</button>
           </div>
           <div class="history-tools">
-            <label class="search-field"><span class="sr-only">بحث في السجل</span><input type="search" id="historySearch" placeholder="ابحث بالتاجر أو البطاقة أو الملاحظة"></label>
-            <label><span class="sr-only">نوع العملية</span><select id="historyType"><option value="">كل العمليات</option><option value="add">إضافات</option><option value="deduct">خصومات</option></select></label>
+            <label class="search-field"><span class="sr-only">بحث في السجل</span><input type="search" id="historySearch" placeholder="ابحث بالتاجر أو البطاقة أو المبلغ"></label>
+            <label><span class="sr-only">نوع العملية</span><select id="historyType"><option value="">كل الأنواع</option><option value="add">إضافات</option><option value="deduct">خصومات</option></select></label>
+            <label><span class="sr-only">ترتيب السجل</span><select id="historySort"><option value="newest">الأحدث أولًا</option><option value="oldest">الأقدم أولًا</option><option value="amount">المبلغ الأعلى</option><option value="saved">آخر ما اتسجّل</option></select></label>
           </div>
           <div class="periods" aria-label="فلترة السجل حسب الفترة">
             <button type="button" data-period="all" aria-pressed="true">الكل</button>
@@ -152,8 +165,12 @@
           <div id="historyPages" class="pager" hidden></div>
         </article>
         <details class="card data-tools">
-          <summary>النسخ الاحتياطي وإدارة السجل</summary>
-          <p>السجل والأسعار الثابتة بيتزامنوا مع حساب Google عند تسجيل الدخول. نصوص الرسائل والمسودات بتتحفظ على الجهاز.</p>
+          <summary>التنبيهات والنسخ الاحتياطي</summary>
+          <form id="alertForm" class="alert-form">
+            <label>نبّهني لما الرصيد يقل عن (ريال)<input id="lowBalanceInput" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثلًا 100"></label>
+            <button class="button secondary" type="submit">حفظ التنبيه</button>
+          </form>
+          <p>السجل والأسعار الثابتة بيتزامنوا مع حساب Google عند تسجيل الدخول. نصوص الرسائل والمسودات والتنبيه بتتحفظ على الجهاز.</p>
           <div class="actions">
             <button class="button secondary" type="button" id="exportBackup">تحميل نسخة</button>
             <button class="button secondary" type="button" data-import-backup>استيراد نسخة</button>
@@ -176,12 +193,61 @@
           <label id="manualCurrencyField">العملة<select id="manualCurrency"><option>EGP</option><option>SAR</option><option>USD</option><option>IQD</option><option>MVR</option><option>JPY</option></select></label>
           <label id="manualTypeField">النوع<select id="manualType"><option value="add">إضافة رصيد</option><option value="deduct">خصم رصيد</option></select></label>
           <label>التاريخ<input id="manualDate" type="date" required></label>
+          <label>الوقت<input id="manualTime" type="time"></label>
           <label>التاجر أو الملاحظة<input id="manualNote" type="text" maxlength="160" placeholder="اختياري"></label>
           <label id="manualCardField">البطاقة أو المرجع<input id="manualCard" type="text" maxlength="50" placeholder="اختياري"></label>
         </div>
         <p id="manualError" class="form-error" role="alert" hidden></p>
         <button id="manualSubmit" class="button primary" type="submit">حفظ</button>
       </form>
+    </dialog>
+
+    <div id="floatSave" class="float-save" hidden>
+      <span id="floatSaveMeta"></span>
+      <button id="floatSaveButton" class="button primary" type="button">احفظ</button>
+    </div>
+
+    <dialog id="iphoneDialog" aria-labelledby="iphoneTitle">
+      <div class="dialog-card iphone-setup">
+        <div class="section-head"><h2 id="iphoneTitle">تسجيل رسائل البنك أوتوماتيك</h2><button class="text-button" type="button" id="closeIphone">إغلاق</button></div>
+        <p id="iphoneNeedsLogin" class="form-error" hidden>لازم تسجّل الدخول بحساب Google في MOX الأول، عشان الرسائل توصل لحسابك وتتسجل على كل أجهزتك.</p>
+        <ol id="iphoneSteps" class="steps">
+          <li>
+            <b>مرة واحدة بس: قواعد الأمان.</b>
+            <span>انسخ القواعد، افتح صفحة Firestore Rules، امسح اللي فيها والصق الجديدة واضغط <b>Publish</b>. القواعد دي بتسمح للآيفون يضيف رسالة لحسابك بس لو معاه رمز الربط.</span>
+            <span class="step-actions"><button class="button secondary" type="button" id="copyRules">نسخ القواعد</button><a class="button secondary" href="https://console.firebase.google.com/project/mox-v2-22fcc/firestore/rules" target="_blank" rel="noopener noreferrer">فتح صفحة القواعد</a></span>
+          </li>
+          <li>
+            <b>رمز الربط.</b>
+            <span id="iphoneTokenHint">اعمل رمز خاص بيك. أي حد معاه الرمز يقدر يبعت رسائل لسجلك، فمتبعتهوش لحد.</span>
+            <code id="iphoneToken" class="copy-box" dir="ltr" hidden></code>
+            <span class="step-actions"><button class="button primary" type="button" id="makeToken">إنشاء رمز الربط</button><button class="button secondary" type="button" id="copyToken" hidden>نسخ الرمز</button></span>
+          </li>
+          <li>
+            <b>في تطبيق الاختصارات (Shortcuts).</b>
+            <span>افتح تبويب <b>الأتمتة (Automation)</b> ← <b>+</b> ← اختار <b>رسالة (Message)</b>.</span>
+            <span>في <b>المرسل (Sender)</b> اختار اسم البنك زي ما بيظهر في الرسائل، وسيب «الرسالة تحتوي على» فاضي (الموقع بيتجاهل أي رسالة مش شراء لوحده).</span>
+            <span>اختار <b>تشغيل فورًا (Run Immediately)</b> ← التالي ← <b>أتمتة جديدة فارغة (New Blank Automation)</b>.</span>
+          </li>
+          <li>
+            <b>ضيف إجراء «الحصول على محتويات URL» (Get Contents of URL)</b> وحط فيه الرابط ده:
+            <code id="iphoneUrl" class="copy-box" dir="ltr"></code>
+            <span class="step-actions"><button class="button secondary" type="button" id="copyUrl">نسخ الرابط</button></span>
+          </li>
+          <li>
+            <b>اضغط «إظهار المزيد» (Show More)</b> وظبط:
+            <span><b>الطريقة (Method)</b> = POST، و<b>نص الطلب (Request Body)</b> = JSON، وضيف حقلين نوعهم نص (Text):</span>
+            <span>• الحقل <code dir="ltr">token</code> وقيمته رمز الربط اللي نسخته.</span>
+            <span>• الحقل <code dir="ltr">text</code> وقيمته متغير <b>مُدخل الاختصار (Shortcut Input)</b>. اضغط عليه بعد ما تحطه واختار <b>المحتوى (Content)</b>.</span>
+          </li>
+          <li>
+            <b>جرّب الربط.</b>
+            <span>من دلوقتي أي رسالة خصم بتوصلك بتتسجل في السجل أول ما الموقع يكون مفتوح على أي جهاز، حتى لو فاتح الكاشير.</span>
+            <span class="step-actions"><button class="button secondary" type="button" id="testIphone">إرسال رسالة تجربة</button></span>
+            <span id="iphoneTestResult" role="status"></span>
+          </li>
+        </ol>
+      </div>
     </dialog>
   </main>
 </body>

@@ -42,6 +42,188 @@ Date: 20/05/26 22:25`
   const fixed = calculate(entries[3], DEFAULT_SETTINGS, FALLBACK_RATES);
   assert.equal(fixed.fixed_sar, 40.44);
   assert.equal(fixed.fixed_egp, 566.16);
+
+  const { parseOperationDate, latestOperation } = await import('../mox1/engine.js');
+  const bank = parseOperationDate('٢٠/٠٥/٢٦ ٢٢:٠٧');
+  assert.equal(bank.day, '2026-05-20');
+  assert.equal(bank.hasTime, true);
+  assert.equal(new Date(bank.time).getHours(), 22);
+  assert.equal(parseOperationDate('2026-05-20').hasTime, false);
+  assert.equal(new Date(parseOperationDate('2026-05-20 09:30').time).getMinutes(), 30);
+  assert.equal(new Date(parseOperationDate('20/05/2026 10:07 م').time).getHours(), 22);
+  assert.equal(parseOperationDate('31/02/26 10:00'), null);
+  assert.equal(parseOperationDate('Legacy Store'), null);
+  const ledger = [
+    { id: 'a', type: 'deduct', operationDate: '21/05/26 08:00', savedAt: '2026-05-01T00:00:00Z' },
+    { id: 'b', type: 'deduct', operationDate: '20/05/26 23:59', savedAt: '2026-06-01T00:00:00Z' },
+    { id: 'c', type: 'add', operationDate: '30/05/26 08:00', savedAt: '2026-06-02T00:00:00Z' }
+  ];
+  assert.equal(latestOperation(ledger, 'deduct').id, 'a');
+  assert.equal(latestOperation([], 'deduct'), null);
+}
+
+// KRW and JPY messages can drop the decimal point from the SAR fee, VAT and total.
+async function verifyForeignAmounts() {
+  const { parseMessages, calculate, checkForeignAmounts, DEFAULT_SETTINGS, FALLBACK_RATES } = await import('../mox1/engine.js');
+  const { inboxRows } = await import('../mox1/ledger.js');
+  const sms = ({ card = '1517', amount, currency, rate, vat = '0.00', fee, total, balance, at = '27/11/26 17:21', merchant = 'GOOGLE' }) => `شراء إنترنت
+عبر: *${card}, Visa
+ب: ${amount} ${currency}
+من: ${merchant}
+سعر تحويل العملات: ${rate}
+ضريبة القيمة المضافة: ${vat} SAR
+رسوم العملية: ${fee} SAR
+إجمالى المبلغ المستحق: ${total} SAR
+الرصيد المتبقى: ${balance} SAR
+فى: ${at}`;
+  const priced = text => parseMessages(text).entries.map(row => calculate(row, DEFAULT_SETTINGS, FALLBACK_RATES));
+
+  // JPY, as the bank sent it: 450 × 0.02362222 = 10.63, + 0.21 fee = 10.84.
+  const jpy = priced([
+    sms({ amount: 450, currency: 'JPY', rate: '0.02362222', fee: '21', total: '1084', balance: '10471.18', at: '27/11/26 17:21' }),
+    sms({ amount: 250, currency: 'JPY', rate: '0.0236', fee: '12', total: '602', balance: '10465.21', at: '27/11/26 17:23' }),
+    sms({ amount: 150, currency: 'JPY', rate: '0.0236', fee: '7', total: '361', balance: '10461.6', at: '27/11/26 17:24' })
+  ].join('\n'));
+  assert.deepEqual(jpy.map(row => row.fixed_sar), [10.84, 6.02, 3.61]);
+  assert.deepEqual(jpy.map(row => row.operation_fee_sar), [0.21, 0.12, 0.07]);
+  assert.deepEqual(jpy.map(row => row.amount_check), ['corrected', 'corrected', 'corrected']);
+  // The validated total wins over the balance difference; nothing else changes.
+  assert.equal(jpy[1].due_sar_source, 'bank_message_corrected');
+  assert.deepEqual(jpy.map(row => [row.amount, row.exchange_rate, row.remaining_balance_sar, row.due_sar_original]),
+    [[450, 0.02362222, 10471.18, 1084], [250, 0.0236, 10465.21, 602], [150, 0.0236, 10461.6, 361]]);
+
+  // KRW, including two purchases identical but for the balance left after each.
+  const krw = priced([
+    sms({ card: '0858', amount: 3600, currency: 'KRW', rate: '0.002863889', fee: '21', total: '1052', balance: '7075.37', at: '09/12/26 11:00', merchant: 'MP Cen' }),
+    sms({ card: '0858', amount: 1170, currency: 'KRW', rate: '0.002863248', fee: '7', total: '342', balance: '7072', at: '09/12/26 11:01', merchant: 'MP Cen' }),
+    sms({ card: '0858', amount: 1170, currency: 'KRW', rate: '0.002863248', fee: '7', total: '342', balance: '7068.6', at: '09/12/26 11:01', merchant: 'MP Cen' })
+  ].join('\n'));
+  assert.deepEqual(krw.map(row => row.fixed_sar), [10.52, 3.42, 3.42]);
+  assert.deepEqual(krw.map(row => row.isDuplicate), [false, false, false]);
+  // The same message twice (same balance) is still a duplicate.
+  const twice = sms({ card: '0858', amount: 1170, currency: 'KRW', rate: '0.002863248', fee: '7', total: '342', balance: '7072', merchant: 'MP Cen' });
+  assert.deepEqual(priced(`${twice}\n${twice}`).map(row => row.isDuplicate), [false, true]);
+
+  // Amounts already written correctly are validated, not changed.
+  const correct = priced(sms({ amount: 450, currency: 'JPY', rate: '0.02362222', fee: '0.21', total: '10.84', balance: '100' }))[0];
+  assert.equal(correct.amount_check, 'validated');
+  assert.equal(correct.fixed_sar, 10.84);
+  // No reading balances: flagged, never guessed (no fixed-rate fallback, no ÷100).
+  const wrong = priced(sms({ amount: 450, currency: 'JPY', rate: '0.02362222', fee: '21', total: '1090', balance: '100' }))[0];
+  assert.equal(wrong.amount_check, 'needs_review');
+  assert.equal(wrong.review_reason, 'no_match');
+  assert.equal(wrong.fixed_sar, null);
+  // Two readings balance (5.00 fee + 0.05 VAT, or 0.05 fee + 5.00 VAT): flagged.
+  const ambiguous = priced(sms({ amount: 1000, currency: 'KRW', rate: '0.01', vat: '5', fee: '5', total: '15.05', balance: '100' }))[0];
+  assert.equal(ambiguous.amount_check, 'needs_review');
+  assert.equal(ambiguous.review_reason, 'ambiguous');
+  assert.equal(checkForeignAmounts({ currency: 'KRW', amount: 0, exchange_rate: 0.01, amounts_raw: { total: '1' } }).review_reason, 'invalid_conversion');
+
+  // Other currencies are never touched, even with the same missing decimal point.
+  for (const currency of ['SAR', 'USD', 'EGP', 'EUR']) {
+    const [row] = parseMessages(sms({ amount: 450, currency, rate: '0.02362222', fee: '21', total: '1084', balance: '100' })).entries;
+    assert.equal(row.amount_check, undefined, currency);
+    assert.equal(row.due_sar, 1084, currency);
+    assert.equal(row.operation_fee_sar, 21, currency);
+  }
+  // Older JPY messages without a rate keep the balance-difference rule.
+  const legacy = parseMessages(`شراء إنترنت\nعبر: *1234, Visa\nب: 125 JPY\nمن: A\nالرصيد المتبقى: 490 SAR\nفى: 20/05/26 22:07\nشراء إنترنت\nعبر: *1234, Visa\nب: 100 JPY\nمن: B\nإجمالى المبلغ المستحق: 150 SAR\nالرصيد المتبقى: 480 SAR\nفى: 20/05/26 22:09`).entries;
+  assert.equal(legacy[1].due_sar_source, 'balance_diff_jpy');
+  assert.equal(legacy[1].due_sar, 10);
+
+  // iPhone: the two KRW purchases arrive as separate messages; both are recorded,
+  // and a flagged message waits for review instead of being saved.
+  const options = { settings: DEFAULT_SETTINGS, rates: FALLBACK_RATES, now: new Date('2026-12-09T12:00:00Z') };
+  const inbox = [
+    { id: 'k1', text: sms({ card: '0858', amount: 1170, currency: 'KRW', rate: '0.002863248', fee: '7', total: '342', balance: '7072', at: '09/12/26 11:01', merchant: 'MP Cen' }), receivedAt: '1' },
+    { id: 'k2', text: sms({ card: '0858', amount: 1170, currency: 'KRW', rate: '0.002863248', fee: '7', total: '342', balance: '7068.6', at: '09/12/26 11:01', merchant: 'MP Cen' }), receivedAt: '2' },
+    { id: 'k3', text: sms({ amount: 450, currency: 'JPY', rate: '0.02362222', fee: '21', total: '1090', balance: '100' }), receivedAt: '3' }
+  ];
+  const first = inboxRows(inbox.slice(0, 1), [], options).rows;
+  const { rows, review } = inboxRows(inbox, first, options);
+  assert.deepEqual([...first, ...rows].map(row => row.fixedSAR), [3.42, 3.42]);
+  assert.equal(rows[0].dueSARSource, 'bank_message_corrected');
+  assert.equal(rows[0].dueSAROriginal, 342);
+  assert.equal(review.length, 1);
+}
+
+async function verifyLedger() {
+  const { inboxRows, findGaps } = await import('../mox1/ledger.js');
+  const { DEFAULT_SETTINGS, FALLBACK_RATES } = await import('../mox1/engine.js');
+  const sms = (amount, due, balance, time, card = 1234) => `شراء إنترنت
+عبر: *${card}, Visa
+ب: ${amount} SAR
+من: Store ${time}
+إجمالى المبلغ المستحق: ${due} SAR
+الرصيد المتبقى: ${balance} SAR
+فى: 20/05/26 ${time}`;
+  const options = { settings: DEFAULT_SETTINGS, rates: FALLBACK_RATES, now: new Date('2026-05-21T10:00:00Z') };
+  const inbox = [
+    { id: 'b', text: sms(20, 20.5, 459.5, '10:30'), receivedAt: '2026-05-20T10:31:00Z' },
+    { id: 'a', text: sms(20, 20.5, 480, '10:00'), receivedAt: '2026-05-20T10:01:00Z' },
+    { id: 'c', text: 'رمز التحقق 1234', receivedAt: '2026-05-20T10:40:00Z' }
+  ];
+  const { rows, review } = inboxRows(inbox, [], options);
+  assert.deepEqual(rows.map(row => row.id), ['sms-a-0', 'sms-b-0']);
+  assert.equal(rows[0].type, 'deduct');
+  assert.equal(rows[0].source, 'sms_auto');
+  assert.equal(rows[0].fixedSAR, 20.5);
+  assert.equal(review.length, 0);
+  // A second device, or the same message pasted later, adds nothing.
+  assert.equal(inboxRows(inbox, rows, options).rows.length, 0);
+  const pasted = [{ ...rows[0], id: 'pasted', source: 'save_button' }];
+  assert.equal(inboxRows([inbox[1]], pasted, options).rows.length, 0);
+  // Unknown currencies wait for review instead of being guessed.
+  const euro = inboxRows([{ id: 'e', text: 'شراء إنترنت\nب: 5 EUR\nمن: X\nفى: 20/05/26 11:00', receivedAt: '1' }], [], options);
+  assert.equal(euro.rows.length, 0);
+  assert.equal(euro.review.length, 1);
+
+  // 480 → (20.50) → 459.50 is consistent; 459.50 → (10.00) → 400.00 hides a 49.50 deduction.
+  const ledger = [...rows, ...inboxRows([{ id: 'd', text: sms(10, 10, 400, '11:00'), receivedAt: '3' }], rows, options).rows];
+  const gaps = findGaps(ledger);
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0].missing, 49.5);
+  assert.equal(gaps[0].before.id, 'sms-b-0');
+  assert.equal(findGaps(ledger, [gaps[0].key]).length, 0);
+  // Top-ups raise the balance: not a missing message.
+  assert.equal(findGaps([...rows, { ...ledger[2], remainingBalanceSAR: 900 }]).length, 0);
+}
+
+async function verifyInboxHandler() {
+  const { default: handler } = await import('../api/mox1-inbox.js');
+  const originalFetch = global.fetch;
+  const calls = [];
+  const respond = async (body, method = 'POST') => {
+    const result = {};
+    await handler({ method, body, headers: {} }, {
+      setHeader() {},
+      status: status => { result.status = status; return { json: value => { result.body = value; } }; }
+    });
+    return result;
+  };
+  const token = 'abcdefghij1234567890ABCDEFGH.' + 'k'.repeat(32);
+  const text = 'شراء إنترنت\nب: 10 SAR\nمن: Store\nفى: 20/05/26 10:00';
+  try {
+    global.fetch = async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return new Response('{}', { status: 200 }); };
+    assert.equal((await respond({ token, text }, 'GET')).status, 405);
+    assert.equal((await respond({ token: 'bad', text })).status, 401);
+    const ignored = await respond({ token, text: 'رمز التحقق 5521' });
+    assert.equal(ignored.body.recorded, false);
+    assert.equal(calls.length, 0);
+    const sent = await respond(JSON.stringify({ token, text }));
+    assert.equal(sent.body.recorded, true);
+    assert.match(calls[0].url, /users\/abcdefghij1234567890ABCDEFGH\/mox1Inbox\?documentId=[0-9a-f]{40}&key=/);
+    assert.equal(calls[0].body.fields.key.stringValue, 'k'.repeat(32));
+    assert.equal(calls[0].body.fields.source.stringValue, 'shortcut');
+    await respond({ token, text });
+    assert.equal(calls[1].url, calls[0].url, 'Same message, same document');
+    global.fetch = async () => new Response('{}', { status: 409 });
+    assert.equal((await respond({ token, text })).body.duplicate, true);
+    global.fetch = async () => new Response('{}', { status: 403 });
+    assert.equal((await respond({ token, text })).status, 401);
+  } finally {
+    global.fetch = originalFetch;
+  }
 }
 
 async function verifyCloudMerging() {
@@ -114,6 +296,9 @@ async function verifyRatesHandler() {
 async function run() {
   await verifyEngine();
   await verifyCloudMerging();
+  await verifyForeignAmounts();
+  await verifyLedger();
+  await verifyInboxHandler();
   await verifyRatesHandler();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -160,6 +345,9 @@ async function run() {
     await element('saveSelection').click();
     await element('historyList').getByText('متجر تجريبي', { exact: true }).waitFor();
     assert.match(await element('historyBalance').textContent(), /^-15.15/);
+    assert.equal(await element('lastDeduct').locator('.stamp').textContent(), '20/05/26 22:07');
+    assert.match(await element('lastDeduct').textContent(), /متجر تجريبي/);
+    assert.equal(await element('heroLastDeduct').isVisible(), true);
     assert.equal(await element('mox1Workspace').evaluate(el => el.scrollWidth <= innerWidth), true);
 
     await element('tab-results').click();
@@ -199,6 +387,8 @@ async function run() {
     await element('historyList').getByText('سجل سابق', { exact: true }).waitFor();
     assert.match(await element('heroBalance').textContent(), /^134.85/);
 
+    assert.equal(await element('ratePanel').isHidden(), true);
+    await element('tab-convert').click();
     await element('ratePanel').locator('summary').click();
     assert.equal(await element('rateSarEgp').inputValue(), '15.5');
     await element('rateSarEgp').fill('17');
@@ -300,9 +490,11 @@ async function run() {
     await other('undoDelete').click();
     await element('historyMeta').filter({ hasText: '251 من 251' }).waitFor();
 
+    await element('tab-convert').click();
     await element('ratePanel').locator('summary').click();
     await element('rateSarEgp').fill('18');
     await element('rateForm').getByRole('button').click();
+    await other('tab-convert').click();
     await other('ratePanel').locator('summary').click();
     await otherDevice.waitForFunction(() => document.querySelector('#mox1Frame').contentDocument?.getElementById('rateSarEgp')?.value === '18',
       null, { timeout: 7000 });

@@ -371,6 +371,33 @@ export function createMox1CloudBridge(uid) {
       const batch = writeBatch(database);
       records.forEach((record, index) => batch.set(refs[index], _toFirestore(record)));
       await batch.commit();
+    },
+    // Bank messages sent by the owner's iPhone Shortcut, waiting to be recorded.
+    inbox: {
+      subscribe(receive, onError) {
+        return onSnapshot(collection(database, 'users', uid, 'mox1Inbox'), snapshot => {
+          if (!isCurrentUser() || snapshot.metadata.fromCache) return;
+          receive(snapshot.docs.map(item => {
+            const data = item.data();
+            return { id: item.id, text: String(data.text || ''), receivedAt: String(data.receivedAt || ''), source: String(data.source || '') };
+          }));
+        }, onError);
+      },
+      async remove(ids) {
+        if (!isCurrentUser()) throw new Error('mox 1 account changed');
+        const batch = writeBatch(database);
+        for (const id of ids) batch.delete(doc(database, 'users', uid, 'mox1Inbox', String(id)));
+        await batch.commit();
+      },
+      async readKey() {
+        const snapshot = await getDoc(doc(database, 'users', uid, 'mox1Config', 'inbox'));
+        return snapshot.exists() ? String(snapshot.data().key || '') : '';
+      },
+      async saveKey(key) {
+        if (!isCurrentUser()) throw new Error('mox 1 account changed');
+        await setDoc(doc(database, 'users', uid, 'mox1Config', 'inbox'), { key: String(key), createdAt: new Date().toISOString() });
+      },
+      uid
     }
   };
 }

@@ -127,6 +127,10 @@
             </button>
           </div>
 
+          <button id="mobDayCloseBtn" type="button" class="mob-dayclose-btn" data-day-close aria-haspopup="dialog" aria-controls="dayCloseDialog">
+            <span aria-hidden="true">🧾</span><b>تقفيلة اليوم</b><small>ملخص ومشاركة</small>
+          </button>
+
           <!-- Unclassified Alert Banner if any -->
           <div id="mobUnclassifiedBanner" class="mob-unclassified-banner hidden">
             <div class="mob-unclass-info">
@@ -188,6 +192,7 @@
                 <button class="shortcut" data-action="wallet-import"><span>▣</span><b>رسائل المحفظة</b><small>لصق وتحليل تلقائي</small></button>
                 <button class="shortcut" type="button" data-cashier-open="amount"><span>＋</span><b>مبلغ فقط</b><small>التصنيف لاحقًا من السجل</small></button>
                 <button class="shortcut" type="button" id="dashboardExpenseBtn"><span>↘</span><b>مصروف يومي</b><small>تسجيل تكلفة إضافية</small></button>
+                <button class="shortcut" type="button" id="dashboardDayCloseBtn" data-day-close aria-haspopup="dialog"><span>🧾</span><b>تقفيلة اليوم</b><small>ملخص ومشاركة</small></button>
                 <button class="shortcut" data-go="reports"><span>↗</span><b>تصدير Excel</b><small>فترة أو شهر كامل</small></button>
                 <button class="shortcut" data-action="backup"><span>⌑</span><b>نسخة احتياطية</b><small>JSON كامل وآمن</small></button>
               </div>
@@ -306,7 +311,7 @@
           </div>
           <div id="cashierFloatCart" class="cashier-float-cart hidden">
             <div><strong id="cashierFloatCount"></strong><small id="cashierFloatProfit"></small></div>
-            <button id="cashierFloatReview" type="button" class="btn btn-secondary">عرض السلة</button>
+            <button id="cashierFloatReview" type="button" class="btn btn-secondary">السلة</button>
             <button id="cashierFloatSave" type="button" class="btn btn-primary">حفظ</button>
           </div>
         </div>
@@ -374,11 +379,16 @@
               <span class="mob-badge-tag">● نظام الكاشير المتكامل</span>
               <h2>تسجيل العمليات</h2>
             </div>
-            <button id="mobAddOpenCartTopBtn" type="button" class="mob-cart-pill-btn" aria-controls="sheetMobileCart" aria-label="عرض سلة العمليات">
-              <span class="mob-cart-icon">🛒</span>
-              <span class="mob-cart-pill-text">السلة</span>
-              <span id="mobCartTopCountBadge" class="mob-cart-count-badge hidden">0</span>
-            </button>
+            <div class="mob-add-header-actions">
+              <button id="mobDayCloseCashierBtn" type="button" class="mob-cart-pill-btn mob-dayclose-pill" data-day-close aria-haspopup="dialog" aria-controls="dayCloseDialog" aria-label="تقفيلة اليوم">
+                <span class="mob-cart-icon" aria-hidden="true">🧾</span>
+              </button>
+              <button id="mobAddOpenCartTopBtn" type="button" class="mob-cart-pill-btn" aria-controls="sheetMobileCart" aria-label="عرض سلة العمليات">
+                <span class="mob-cart-icon">🛒</span>
+                <span class="mob-cart-pill-text">السلة</span>
+                <span id="mobCartTopCountBadge" class="mob-cart-count-badge hidden">0</span>
+              </button>
+            </div>
           </div>
 
           <!-- 4 Segmented Mode Tabs -->
@@ -399,6 +409,12 @@
 
           <!-- =================== TAB 1: CASHIER & CART =================== -->
           <div id="mobPaneCart" class="mob-input-pane active">
+            <!-- Most used offers: favorites first, then last-30-days usage (hidden when empty) -->
+            <section id="mobTopPresets" class="mob-top-presets hidden" aria-labelledby="mobTopPresetsTitle">
+              <h3 id="mobTopPresetsTitle" class="mob-top-presets-title">الأكثر استخدامًا</h3>
+              <div id="mobTopPresetsRow" class="mob-top-presets-row"></div>
+            </section>
+
             <!-- Search & Autocomplete -->
             <div class="mob-search-input-wrap">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -460,7 +476,7 @@
                 </div>
               </div>
               <div class="mob-floating-cart-actions">
-                <button id="mobOpenCartSheetBtn" type="button" class="btn btn-secondary btn-sm">عرض السلة</button>
+                <button id="mobOpenCartSheetBtn" type="button" class="btn btn-secondary btn-sm">السلة</button>
                 <button id="mobQuickSaveCartBtn" type="button" class="btn btn-primary btn-sm" disabled>حفظ العمليات</button>
               </div>
             </div>
@@ -844,6 +860,17 @@
   <!-- ============================================================
        Mobile Bottom Sheets
        ============================================================ -->
+  <dialog id="dayCloseDialog" class="modal day-close-dialog" aria-labelledby="dayCloseTitle">
+    <div class="modal-card">
+      <div class="modal-head"><div><span id="dayCloseDate" class="panel-kicker"></span><h3 id="dayCloseTitle">تقفيلة اليوم</h3></div><button type="button" class="icon-btn" data-dialog-close="dayCloseDialog" aria-label="إغلاق">×</button></div>
+      <div id="dayCloseBody" class="day-close-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-dialog-close="dayCloseDialog">قفل</button>
+        <button id="dayCloseShareBtn" type="button" class="btn btn-primary">مشاركة</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="transactionDetailsDialog" class="modal transaction-details-dialog" aria-labelledby="txDetailsTitle">
     <div class="modal-card">
       <div class="modal-head"><div><span id="txDetailsStatus" class="panel-kicker"></span><h3 id="txDetailsTitle">تفاصيل العملية</h3></div><button type="button" class="icon-btn" data-dialog-close="transactionDetailsDialog" aria-label="إغلاق">×</button></div>

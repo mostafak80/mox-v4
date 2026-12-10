@@ -1,4 +1,4 @@
-const CACHE='mox-v4-v26';
+const CACHE='mox-v4-v28';
 const APP_ASSETS=[
   './',
   './index.html',
@@ -17,7 +17,8 @@ const APP_ASSETS=[
   './mox1/engine.js',
   './mox1/storage.js',
   './mox1/market-rates.js',
-  './mox1/sync-state.js'
+  './mox1/sync-state.js',
+  './mox1/ledger.js'
 ];
 
 self.addEventListener('install',event=>{
