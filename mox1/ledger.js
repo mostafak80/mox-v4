@@ -1,5 +1,5 @@
 import {
-  calculate, compareOperations, dayISO, messageKey, number, operationMoment, parseMessages, parseOperationDate, round
+  calculate, compareOperations, dayISO, identity, messageKey, number, operationMoment, parseMessages, parseOperationDate, round
 } from './engine.js';
 
 // Ledger rows that came from a bank message (pasted and saved, or sent by the iPhone Shortcut).
@@ -18,7 +18,8 @@ export function recordedOccurrences(history) {
 
 export function isRecorded(saved, entry) {
   const ordinal = entry.duplicateCount || 1;
-  const recorded = saved.get(messageKey(entry));
+  // Rows saved before the balance was part of the key are stored under the plain identity.
+  const recorded = saved.get(messageKey(entry)) ?? (number(entry.remaining_balance_sar) === null ? undefined : saved.get(identity(entry)));
   return Boolean(recorded && (ordinal === 1 || recorded.has(ordinal)));
 }
 

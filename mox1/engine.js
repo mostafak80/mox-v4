@@ -236,13 +236,13 @@ export function identity(row) {
   ]);
 }
 
-// Two KRW/JPY messages with the same amount, card, time and merchant are still two
-// purchases when the bank balance after each one differs.
+// Two purchases with the same amount, card, merchant and minute are still two
+// purchases when the bank balance left after each one differs. Messages that
+// state no balance fall back to the plain identity.
 export function messageKey(row) {
   const key = identity(row);
   const balance = number(row.remaining_balance_sar ?? row.remainingBalanceSAR);
-  return DECIMAL_CHECK_CURRENCIES.has(String(row.currency).toUpperCase()) && balance !== null
-    ? JSON.stringify([key, round(balance)]) : key;
+  return balance !== null ? JSON.stringify([key, round(balance)]) : key;
 }
 
 export function parseMessages(raw) {

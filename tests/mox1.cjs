@@ -173,6 +173,20 @@ async function verifyLedger() {
   assert.equal(inboxRows(inbox, rows, options).rows.length, 0);
   const pasted = [{ ...rows[0], id: 'pasted', source: 'save_button' }];
   assert.equal(inboxRows([inbox[1]], pasted, options).rows.length, 0);
+  // Two identical purchases in the same minute (same amount, store, card) differ only by the
+  // balance left after each: both are recorded, together or one after the other.
+  const same = (balance, card = 1234) => ({ id: `same${balance}`, text: sms(20, 20, balance, '10:05', card).replace('Store 10:05', 'Store'), receivedAt: String(balance) });
+  const pair = inboxRows([same(400), same(380)], [], options);
+  assert.equal(pair.rows.length, 2);
+  assert.deepEqual(pair.rows.map(row => row.fixedSAR), [20, 20]);
+  const firstOnly = inboxRows([same(400)], [], options).rows;
+  assert.equal(inboxRows([same(380)], firstOnly, options).rows.length, 1, 'second purchase arrives later');
+  assert.equal(inboxRows([same(400)], firstOnly, { ...options }).rows.length, 0, 'same message again is a duplicate');
+  assert.equal(inboxRows([{ ...same(400), id: 'other-device' }], pair.rows, options).rows.length, 0, 'another device sends the same message');
+  // Three at once, and a row saved before the balance was part of the key.
+  assert.equal(inboxRows([same(400), same(380), same(360)], [], options).rows.length, 3);
+  const { remainingBalanceSAR, ...legacyRow } = firstOnly[0];
+  assert.equal(inboxRows([same(400)], [legacyRow], options).rows.length, 0, 'old row without balance still blocks a re-paste');
   // Unknown currencies wait for review instead of being guessed.
   const euro = inboxRows([{ id: 'e', text: 'شراء إنترنت\nب: 5 EUR\nمن: X\nفى: 20/05/26 11:00', receivedAt: '1' }], [], options);
   assert.equal(euro.rows.length, 0);
