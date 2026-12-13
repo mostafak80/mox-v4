@@ -3,7 +3,12 @@ export const DEFAULT_SETTINGS = { sarToEgp: 14, egpPerUsd: 53 };
 const MARKUP = 1.025;
 const currencyPattern = 'ين[ \\t]+ياباني|ين|ياباني|[A-Za-z]{3}|SR';
 const amountPattern = new RegExp(`([+-]?\\d[\\d,]*(?:\\.\\d+)?)\\s*(${currencyPattern})(?=\\W|$)`, 'i');
-const messageStart = /^(?:شراء\s+(?:[إا])?نترنت|عملية\s+[إا]نترنت|مشتريات\s+[إا]نترنت|amount[ \t]*[:：])/im;
+const messageHeading = String.raw`(?:شراء\s+(?:[إا])?نترنت|عملية\s+[إا]نترنت|مشتريات\s+[إا]نترنت|amount[ \t]*[:：])`;
+const messageStart = new RegExp(`^${messageHeading}`, 'im');
+const bankTimestamp = String.raw`\d{1,2}/\d{1,2}/\d{2,4}[ \t]+\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]+(?:ص|م|am|pm))?`;
+const joinedMessageStart = new RegExp(String.raw`(^[ \t]*(?:ف[ىي]|بتاريخ|date)[ \t]*[:：-]?[ \t]*${bankTimestamp})[ \t]+(?=${messageHeading})`, 'gim');
+const oldJoinedDate = new RegExp(String.raw`^(${bankTimestamp})[ \t]+${messageHeading}.*$`, 'i');
+const bareAmount = /^[+-]?\d[\d,]*(?:\.\d+)?$/;
 const formatNumber = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatDate = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -187,7 +192,7 @@ export function checkForeignAmounts(row) {
 function splitMessages(text) {
   const blocks = [];
   let current = [];
-  for (const line of text.split('\n')) {
+  for (const line of text.replace(joinedMessageStart, '$1\n').split('\n')) {
     if (messageStart.test(line.trim()) && current.some(part => part.trim())) {
       blocks.push(current.join('\n').trim());
       current = [];
@@ -200,8 +205,10 @@ function splitMessages(text) {
 
 function parseMessage(text) {
   const inline = /عملية\s+[إا]نترنت\s+ب\s*[:：-]?\s*([^\n]+)/i.exec(text)?.[1];
-  const match = amountPattern.exec(inline || readField(text, 'المبلغ|amount|ب'));
-  const amount = number(match?.[1]);
+  const field = (inline || readField(text, 'المبلغ|amount|ب')).trim();
+  const match = amountPattern.exec(field);
+  const currencyMissing = !match && /^عملية\s+[إا]نترنت/.test(text) && bareAmount.test(field);
+  const amount = number(match?.[1] ?? (currencyMissing ? field : null));
   if (amount === null || amount <= 0) return null;
 
   const channel = readField(text, 'عبر');
@@ -211,7 +218,8 @@ function parseMessage(text) {
   const atIsDate = /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(at);
   return {
     amount,
-    currency: currencyCode(match[2]),
+    currency: match ? currencyCode(match[2]) : '',
+    ...(currencyMissing && { currencyMissing }),
     merchant: inlineDetails?.[1] || readField(text, 'merchant|من(?![ \\t]+حساب)|at') || (!atIsDate && at) || '—',
     card: readField(text, 'البطاقة|بطاقة|card') || inlineDetails?.[2] || channelCard || '',
     date: readField(text, 'بتاريخ|date') || (atIsDate ? at : ''),
@@ -230,9 +238,11 @@ function parseMessage(text) {
 }
 
 export function identity(row) {
+  // Existing entries may have the next receipt's heading in their saved date.
+  const date = normalizeText(row.date ?? row.operationDate).replace(oldJoinedDate, '$1');
   return JSON.stringify([
     row.manualId || '', number(row.amount), searchText(row.currency), searchText(row.card).replace(/^—$/, ''),
-    searchText(row.date ?? row.operationDate).replace(/^—$/, ''), searchText(row.merchant)
+    searchText(date).replace(/^—$/, ''), searchText(row.merchant)
   ]);
 }
 
@@ -240,9 +250,12 @@ export function identity(row) {
 // purchases when the bank balance left after each one differs. Messages that
 // state no balance fall back to the plain identity.
 export function messageKey(row) {
+  const unresolvedPrefix = 'currency-less:';
+  if (typeof row.duplicateKey === 'string' && row.duplicateKey.startsWith(unresolvedPrefix)) return row.duplicateKey;
   const key = identity(row);
   const balance = number(row.remaining_balance_sar ?? row.remainingBalanceSAR);
-  return balance !== null ? JSON.stringify([key, round(balance)]) : key;
+  const bankKey = balance !== null ? JSON.stringify([key, round(balance)]) : key;
+  return row.currencyMissing ? unresolvedPrefix + bankKey : bankKey;
 }
 
 export function parseMessages(raw) {
@@ -292,7 +305,9 @@ export function calculate(row, settings, rates) {
   const amount = number(row.amount);
   const rate = rates[row.currency];
   const usd = amount > 0 && rate > 0 ? amount / (row.currency === 'IQD' ? 10 : 1) / rate : null;
-  const fixed = row.amount_check === 'needs_review' ? null : number(row.due_sar) ?? (amount > 0 ? fixedSAR(amount, row.currency, settings.egpPerUsd) : null);
+  const estimate = row.currencyMissing && row.currency === 'SAR' ? amount
+    : amount > 0 ? fixedSAR(amount, row.currency, settings.egpPerUsd) : null;
+  const fixed = !row.currency || row.amount_check === 'needs_review' ? null : number(row.due_sar) ?? estimate;
   return {
     ...row,
     fixed_sar: fixed,

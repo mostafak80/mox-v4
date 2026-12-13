@@ -204,6 +204,17 @@ label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: .
 .record-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; color: var(--muted); font-size: .8125rem; }
 .record-value { color: var(--green); font-size: .94rem; white-space: nowrap; }
 .record-value.debit { color: var(--red); }
+.result-currency {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 11px 9px;
+  color: var(--muted);
+  font-size: .875rem;
+}
+.result-currency select { width: auto; min-width: 120px; }
 .delete-action { color: var(--red); }
 .tag { display: inline; padding: 1px 6px; border-radius: 5px; color: #ffeab1; background: #372d22; font-size: .77rem; }
 .tag.saved { color: #aaf1de; background: #193c3a; }

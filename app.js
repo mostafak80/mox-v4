@@ -465,7 +465,7 @@ import {
         mox1FrameObserver = new ResizeObserver(resizeMox1Frame);
         mox1FrameObserver.observe(workspace);
       };
-      frame.src = './mox1/index.html?v=29';
+      frame.src = './mox1/index.html?v=32';
     }
     resizeMox1Frame();
   }

@@ -4,9 +4,14 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { server, openPage } = require('./manual-offers.cjs');
 const mox1Document = page => page.frames().find(item => new URL(item.url()).pathname.endsWith('/mox1/index.html'));
+const barePurchase = (amount, time) => `عملية انترنت
+ب: ${amount}
+من:متجر تجريبي برسالة مختصرة
+بطاقة:*******1234
+في:19/11/2026 ${time}`;
 
 async function verifyEngine() {
-  const { parseMessages, calculate, DEFAULT_SETTINGS, FALLBACK_RATES } = await import('../mox1/engine.js');
+  const { parseMessages, messageKey, calculate, DEFAULT_SETTINGS, FALLBACK_RATES } = await import('../mox1/engine.js');
   const purchase = (card, amount, currency, balance, due = '') => `شراء إنترنت
 عبر: *${card}, Visa
 ب: ${amount} ${currency}
@@ -42,6 +47,39 @@ Date: 20/05/26 22:25`
   const fixed = calculate(entries[3], DEFAULT_SETTINGS, FALLBACK_RATES);
   assert.equal(fixed.fixed_sar, 40.44);
   assert.equal(fixed.fixed_egp, 566.16);
+
+  const completeReceipts = [
+    purchase(9876, 49.99, 'EGP', 900, 3.59),
+    purchase(9876, 49.99, 'EGP', 897, 3.59)
+  ];
+  const shortReceipts = [barePurchase(18.57, '02:24'), barePurchase(3.74, '10:16')];
+  for (const separator of [' ', '\n']) {
+    const mixed = parseMessages(completeReceipts.join(separator) + ' ' + shortReceipts.join(separator) + ' شراء إنترنت');
+    assert.deepEqual(mixed.skipped, ['شراء إنترنت']);
+    assert.deepEqual(mixed.entries.map(row => [row.amount, row.currency, row.due_sar]), [
+      [49.99, 'EGP', 3.59], [49.99, 'EGP', 3.59], [18.57, '', null], [3.74, '', null]
+    ]);
+    const [first, second, short] = mixed.entries;
+    assert.equal(first.date, '20/05/26 22:07');
+    assert.equal(second.isDuplicate, false);
+    assert.equal(short.date, '19/11/2026 02:24');
+    assert.equal(short.card, '*******1234');
+    assert.equal(short.merchant, 'متجر تجريبي برسالة مختصرة');
+    assert.equal(short.currencyMissing, true);
+    assert.equal(calculate(short, DEFAULT_SETTINGS, FALLBACK_RATES).fixed_sar, null);
+    assert.equal(calculate({ ...short, currency: 'SAR' }, DEFAULT_SETTINGS, FALLBACK_RATES).fixed_sar, 18.57);
+    const { date, ...oldRow } = first;
+    assert.equal(messageKey({ ...oldRow, operationDate: date + ' شراء إنترنت', duplicateKey: '49.99|egp|legacy' }), messageKey(first));
+  }
+  const { historyRow, isRecorded, recordedOccurrences, inboxRows } = await import('../mox1/ledger.js');
+  const [short] = parseMessages(shortReceipts.join(' ')).entries;
+  const resolved = calculate({ ...short, currency: 'SAR', duplicateKey: messageKey(short) }, DEFAULT_SETTINGS, FALLBACK_RATES);
+  const saved = historyRow(resolved, { source: 'save_button' });
+  assert.ok(isRecorded(recordedOccurrences([saved]), short));
+  const delivered = inboxRows([{ id: 'bank-batch', text: completeReceipts.join(' ') + ' ' + shortReceipts.join(' ') }], [],
+    { settings: DEFAULT_SETTINGS, rates: FALLBACK_RATES });
+  assert.equal(delivered.rows.length, 2);
+  assert.equal(delivered.review.length, 2);
 
   const { parseOperationDate, latestOperation } = await import('../mox1/engine.js');
   const bank = parseOperationDate('٢٠/٠٥/٢٦ ٢٢:٠٧');
@@ -368,6 +406,14 @@ async function run() {
     await element('loadExample').click();
     const sample = await element('messages').inputValue();
     const first = sample.split('\n\n')[0];
+    await element('messages').fill(`${first} ${barePurchase(18.57, '02:24')}\n\n${sample.split('\n\n')[1]}`);
+    await frame.getByRole('button', { name: 'تحويل الرسائل', exact: true }).click();
+    assert.match(await element('selectionMeta').textContent(), /2 مختارة من 3/);
+    assert.equal(await frame.locator('[data-result="1"]').isDisabled(), true);
+    await frame.locator('[data-result-currency="1"]').selectOption('SAR');
+    await element('selectionMeta').filter({ hasText: '3 مختارة من 3' }).waitFor();
+    assert.match(await element('selectedSar').textContent(), /^70.31/);
+    await element('tab-convert').click();
     await element('messages').fill(`نص غير قابل للتحويل\n\n${sample}\n\n${first}`);
     await frame.getByRole('button', { name: 'تحويل الرسائل', exact: true }).click();
     assert.match(await element('selectionMeta').textContent(), /2 مختارة من 3/);
