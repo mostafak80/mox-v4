@@ -218,7 +218,7 @@ function parseMessage(text) {
   const atIsDate = /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(at);
   return {
     amount,
-    currency: match ? currencyCode(match[2]) : '',
+    currency: match ? currencyCode(match[2]) : 'SAR',
     ...(currencyMissing && { currencyMissing }),
     merchant: inlineDetails?.[1] || readField(text, 'merchant|من(?![ \\t]+حساب)|at') || (!atIsDate && at) || '—',
     card: readField(text, 'البطاقة|بطاقة|card') || inlineDetails?.[2] || channelCard || '',
@@ -250,12 +250,13 @@ export function identity(row) {
 // purchases when the bank balance left after each one differs. Messages that
 // state no balance fall back to the plain identity.
 export function messageKey(row) {
-  const unresolvedPrefix = 'currency-less:';
-  if (typeof row.duplicateKey === 'string' && row.duplicateKey.startsWith(unresolvedPrefix)) return row.duplicateKey;
-  const key = identity(row);
+  const currencyLessPrefix = 'currency-less:';
+  if (typeof row.duplicateKey === 'string' && row.duplicateKey.startsWith(currencyLessPrefix)) return row.duplicateKey;
+  // Keep matching receipts saved before SAR was inferred from the bank format.
+  const key = identity(row.currencyMissing ? { ...row, currency: '' } : row);
   const balance = number(row.remaining_balance_sar ?? row.remainingBalanceSAR);
   const bankKey = balance !== null ? JSON.stringify([key, round(balance)]) : key;
-  return row.currencyMissing ? unresolvedPrefix + bankKey : bankKey;
+  return row.currencyMissing ? currencyLessPrefix + bankKey : bankKey;
 }
 
 export function parseMessages(raw) {
@@ -271,7 +272,7 @@ export function parseMessages(raw) {
       continue;
     }
     row.due_sar_original = row.due_sar;
-    row.due_sar_source = row.due_sar === null ? 'formula' : 'bank_message';
+    row.due_sar_source = row.due_sar !== null ? 'bank_message' : row.currencyMissing ? 'message_amount_sar' : 'formula';
     row = checkForeignAmounts(row);
     const lastBalance = previous?.remaining_balance_sar;
     if (row.currency === 'JPY' && !row.amount_check && row.card && row.card === previous?.card && row.account === previous.account
@@ -303,13 +304,15 @@ function fixedSAR(amount, currency, egpPerUsd) {
 
 export function calculate(row, settings, rates) {
   const amount = number(row.amount);
-  const rate = rates[row.currency];
-  const usd = amount > 0 && rate > 0 ? amount / (row.currency === 'IQD' ? 10 : 1) / rate : null;
-  const estimate = row.currencyMissing && row.currency === 'SAR' ? amount
-    : amount > 0 ? fixedSAR(amount, row.currency, settings.egpPerUsd) : null;
-  const fixed = !row.currency || row.amount_check === 'needs_review' ? null : number(row.due_sar) ?? estimate;
+  const currency = row.currency || (row.currencyMissing ? 'SAR' : '');
+  const rate = rates[currency];
+  const usd = amount > 0 && rate > 0 ? amount / (currency === 'IQD' ? 10 : 1) / rate : null;
+  const estimate = row.currencyMissing && currency === 'SAR' ? amount
+    : amount > 0 ? fixedSAR(amount, currency, settings.egpPerUsd) : null;
+  const fixed = !currency || row.amount_check === 'needs_review' ? null : number(row.due_sar) ?? estimate;
   return {
     ...row,
+    currency,
     fixed_sar: fixed,
     fixed_egp: fixed === null ? null : round(fixed * settings.sarToEgp),
     live_sar: usd === null ? null : round(usd * rates.SAR),

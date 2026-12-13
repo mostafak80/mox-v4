@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, FALLBACK_RATES, number } from './engine.js?v=32';
+import { DEFAULT_SETTINGS, FALLBACK_RATES, number } from './engine.js?v=34';
 
 const scope = window.frameElement?.dataset.storageScope || 'mox-v4-db';
 const key = `mox1-workspace-v1:${scope}`;

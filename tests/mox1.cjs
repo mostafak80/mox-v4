@@ -57,7 +57,7 @@ Date: 20/05/26 22:25`
     const mixed = parseMessages(completeReceipts.join(separator) + ' ' + shortReceipts.join(separator) + ' شراء إنترنت');
     assert.deepEqual(mixed.skipped, ['شراء إنترنت']);
     assert.deepEqual(mixed.entries.map(row => [row.amount, row.currency, row.due_sar]), [
-      [49.99, 'EGP', 3.59], [49.99, 'EGP', 3.59], [18.57, '', null], [3.74, '', null]
+      [49.99, 'EGP', 3.59], [49.99, 'EGP', 3.59], [18.57, 'SAR', null], [3.74, 'SAR', null]
     ]);
     const [first, second, short] = mixed.entries;
     assert.equal(first.date, '20/05/26 22:07');
@@ -66,20 +66,28 @@ Date: 20/05/26 22:25`
     assert.equal(short.card, '*******1234');
     assert.equal(short.merchant, 'متجر تجريبي برسالة مختصرة');
     assert.equal(short.currencyMissing, true);
-    assert.equal(calculate(short, DEFAULT_SETTINGS, FALLBACK_RATES).fixed_sar, null);
-    assert.equal(calculate({ ...short, currency: 'SAR' }, DEFAULT_SETTINGS, FALLBACK_RATES).fixed_sar, 18.57);
+    assert.equal(calculate(short, DEFAULT_SETTINGS, FALLBACK_RATES).fixed_sar, 18.57);
+    const olderDraft = calculate({ ...short, currency: '' }, DEFAULT_SETTINGS, FALLBACK_RATES);
+    assert.equal(olderDraft.currency, 'SAR');
+    assert.equal(olderDraft.fixed_sar, 18.57);
     const { date, ...oldRow } = first;
     assert.equal(messageKey({ ...oldRow, operationDate: date + ' شراء إنترنت', duplicateKey: '49.99|egp|legacy' }), messageKey(first));
   }
   const { historyRow, isRecorded, recordedOccurrences, inboxRows } = await import('../mox1/ledger.js');
   const [short] = parseMessages(shortReceipts.join(' ')).entries;
-  const resolved = calculate({ ...short, currency: 'SAR', duplicateKey: messageKey(short) }, DEFAULT_SETTINGS, FALLBACK_RATES);
-  const saved = historyRow(resolved, { source: 'save_button' });
+  const saved = historyRow(calculate(short, DEFAULT_SETTINGS, FALLBACK_RATES), { source: 'save_button' });
+  assert.match(saved.duplicateKey, /^currency-less:/);
   assert.ok(isRecorded(recordedOccurrences([saved]), short));
-  const delivered = inboxRows([{ id: 'bank-batch', text: completeReceipts.join(' ') + ' ' + shortReceipts.join(' ') }], [],
-    { settings: DEFAULT_SETTINGS, rates: FALLBACK_RATES });
-  assert.equal(delivered.rows.length, 2);
-  assert.equal(delivered.review.length, 2);
+  // The old release saved the duplicate key with the message's original blank currency.
+  const oldKey = 'currency-less:["",18.57,"","*******1234","19/11/2026 02:24","متجر تجريبي برسالة مختصرة"]';
+  assert.equal(saved.duplicateKey, oldKey);
+  assert.ok(isRecorded(recordedOccurrences([{ ...saved, duplicateKey: oldKey }]), short));
+  const batch = [{ id: 'bank-batch', text: completeReceipts.join(' ') + ' ' + shortReceipts.join(' ') }];
+  const options = { settings: DEFAULT_SETTINGS, rates: FALLBACK_RATES };
+  const delivered = inboxRows(batch, [], options);
+  assert.deepEqual(delivered.rows.map(row => row.fixedSAR), [3.59, 3.59, 18.57, 3.74]);
+  assert.equal(delivered.review.length, 0);
+  assert.equal(inboxRows([{ ...batch[0], id: 'retry-with-another-id' }], delivered.rows, options).rows.length, 0);
 
   const { parseOperationDate, latestOperation } = await import('../mox1/engine.js');
   const bank = parseOperationDate('٢٠/٠٥/٢٦ ٢٢:٠٧');
@@ -413,10 +421,9 @@ async function run() {
     const first = sample.split('\n\n')[0];
     await element('messages').fill(`${first} ${barePurchase(18.57, '02:24')}\n\n${sample.split('\n\n')[1]}`);
     await frame.getByRole('button', { name: 'تحويل الرسائل', exact: true }).click();
-    await element('selectionMeta').filter({ hasText: /2 مختارة من 3/ }).waitFor();
-    assert.equal(await frame.locator('[data-result="1"]').isDisabled(), true);
-    await frame.locator('[data-result-currency="1"]').selectOption('SAR');
     await element('selectionMeta').filter({ hasText: '3 مختارة من 3' }).waitFor();
+    assert.equal(await frame.locator('[data-result="1"]').isChecked(), true);
+    assert.equal(await frame.locator('[data-result-currency="1"]').count(), 0);
     assert.match(await element('selectedSar').textContent(), /^70.31/);
     await element('tab-convert').click();
     await element('messages').fill(`نص غير قابل للتحويل\n\n${sample}\n\n${first}`);
@@ -446,7 +453,7 @@ async function run() {
     const older = first.replace('22:07', '21:57').replace('484.85 SAR', '499.00 SAR');
     await element('messages').fill([first, first, sameMinute, older, barePurchase(2.10, '22:27')].join('\n'));
     await frame.getByRole('button', { name: 'تحويل الرسائل', exact: true }).click();
-    await element('selectionMeta').filter({ hasText: /1 مختارة من 5/ }).waitFor();
+    await element('selectionMeta').filter({ hasText: /2 مختارة من 5/ }).waitFor();
     await element('resultSort').selectOption('saved');
     assert.equal(await frame.locator('[data-result]').count(), 2);
     assert.equal(await frame.locator('[data-result="0"]').isDisabled(), true);
@@ -456,8 +463,8 @@ async function run() {
     assert.equal(await frame.locator('[data-result]').count(), 3);
     assert.equal(await frame.locator('[data-result="2"]').isChecked(), true);
     assert.equal(await frame.locator('[data-result="3"]').isChecked(), true);
-    assert.equal(await frame.locator('[data-result="4"]').isDisabled(), true);
-    assert.match(await element('selectionMeta').textContent(), /2 مختارة من 5/);
+    assert.equal(await frame.locator('[data-result="4"]').isChecked(), true);
+    assert.match(await element('selectionMeta').textContent(), /3 مختارة من 5/);
     await element('resultSort').selectOption('merchant');
     assert.equal(await frame.locator('[data-result]').count(), 5);
     await element('tab-history').click();

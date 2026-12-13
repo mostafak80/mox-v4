@@ -1,6 +1,6 @@
 import {
   calculate, compareOperations, dayISO, identity, messageKey, number, operationMoment, parseMessages, parseOperationDate, round
-} from './engine.js?v=32';
+} from './engine.js?v=34';
 
 // Ledger rows that came from a bank message (pasted and saved, or sent by the iPhone Shortcut).
 export const MESSAGE_SOURCES = new Set(['save_button', 'sms_auto']);
@@ -33,6 +33,7 @@ export function isRecorded(saved, entry) {
 
 // A calculated message row (engine.calculate) as it is stored in the ledger.
 export function historyRow(row, meta) {
+  const duplicateKey = row.currencyMissing ? messageKey(row) : row.duplicateKey;
   return {
     ...meta, operationDate: row.date, merchant: row.merchant, amount: row.amount, currency: row.currency, card: row.card,
     account: row.account, channel: row.channel, country: row.country, liveEGP: row.live_egp, liveSAR: row.live_sar,
@@ -40,7 +41,7 @@ export function historyRow(row, meta) {
     operationFeeSAR: row.operation_fee_sar, dueSAR: row.due_sar, dueSAROriginal: row.due_sar_original,
     dueSARSource: row.due_sar_source, remainingBalanceSAR: row.remaining_balance_sar,
     duplicateCount: row.duplicateCount || 1, isDuplicate: Boolean(row.isDuplicate), manualId: row.manualId,
-    ...(row.duplicateKey && { duplicateKey: row.duplicateKey })
+    ...(duplicateKey && { duplicateKey })
   };
 }
 

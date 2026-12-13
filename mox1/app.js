@@ -1,9 +1,9 @@
 import {
   DEFAULT_SETTINGS, FALLBACK_RATES, calculate, compareOperations, dateLabel, dayISO, identity, latestOperation, money, number,
-  messageKey, operationDateText, operationMoment, parseMessages, parseOperationDate, round, searchText, summarize
-} from './engine.js?v=32';
-import { cleanPrefs, createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js?v=32';
-import { findGaps, historyRow, inboxRows, isRecorded, recordedOccurrences } from './ledger.js?v=33';
+  operationDateText, operationMoment, parseMessages, parseOperationDate, round, searchText, summarize
+} from './engine.js?v=34';
+import { cleanPrefs, createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js?v=34';
+import { findGaps, historyRow, inboxRows, isRecorded, recordedOccurrences } from './ledger.js?v=34';
 import { parseProviderRates, PUBLIC_RATES_URL, requestRates, validateMarketRates } from './market-rates.js';
 import { acknowledgeCloudRecords, applyCloudRecords, seedCloudState, trackCloudChanges } from './sync-state.js?v=25';
 
@@ -526,7 +526,7 @@ const amountLabel = (amount, currency) => number(amount) === null ? null : `${mo
 function resultMarkup(row) {
   const estimated = number(row.due_sar) === null;
   const basis = !row.currency ? 'العملة غير مذكورة في الرسالة'
-    : row.currencyMissing && row.currency === 'SAR' && estimated ? 'المبلغ الأصلي بالريال بعد اختيار العملة'
+    : row.currencyMissing && row.currency === 'SAR' && estimated ? 'المبلغ الأصلي بالريال السعودي'
     : row.due_sar_source === 'balance_diff_jpy' ? 'فرق الرصيدين'
     : row.amount_check === 'needs_review' ? 'المبالغ مش متطابقة مع سعر التحويل'
     : row.amount_check === 'corrected' ? 'المبلغ المستحق بعد تصحيح العلامة العشرية'
@@ -550,11 +550,6 @@ function resultMarkup(row) {
         <div class="record-meta"><bdi>${esc(amountLabel(row.amount, row.currency))}</bdi><bdi>${esc(row.date || 'تاريخ غير متاح')}</bdi></div></div>
       <strong class="record-value" dir="ltr">${money(row.fixed_sar)} <small>SAR</small></strong>
     </div>
-    ${row.currencyMissing && !row.saved ? `<label class="result-currency">العملة غير مذكورة في الرسالة
-      <select data-result-currency="${row.index}" aria-label="عملة مبلغ ${money(row.amount)}">
-        <option value="" disabled ${row.currency ? '' : 'selected'}>اختار العملة</option>
-        ${[...$('manualCurrency').options].map(({ value }) => `<option ${row.currency === value ? 'selected' : ''}>${esc(value)}</option>`).join('')}
-      </select></label>` : ''}
     <details class="record-details"><summary>تفاصيل العملية</summary><dl class="detail-grid">${details}</dl></details>
   </article>`;
 }
@@ -1225,27 +1220,7 @@ function bindEvents() {
 
   $('resultSearch').oninput = () => { pages.result = 1; renderResults(); };
   $('resultSort').onchange = () => { pages.result = 1; renderResults(); };
-  $('resultList').onchange = async event => {
-    const currencySelect = event.target.closest('[data-result-currency]');
-    if (currencySelect) {
-      const index = Number(currencySelect.dataset.resultCurrency);
-      const entry = state.draft.entries[index];
-      const currency = currencySelect.value;
-      if (!entry?.currencyMissing || !Object.hasOwn(FALLBACK_RATES, currency) || savingSelection) return;
-      const key = messageKey(entry);
-      currencySelect.disabled = true;
-      const saved = await commit(current => {
-        const entries = [...current.draft.entries];
-        if (!entries[index] || messageKey(entries[index]) !== key) return current;
-        entries[index] = { ...entries[index], currency, duplicateKey: key };
-        return { ...current, draft: { ...current.draft, entries } };
-      }, { track: false });
-      const row = results()[index];
-      if (saved && row && messageKey(row) === key && canSave(row) && !row.isDuplicate && !row.beforeCheckpoint) selected.add(index);
-      renderResults();
-      $('resultList').querySelector(`[data-result-currency="${index}"]`)?.focus({ preventScroll: true });
-      return;
-    }
+  $('resultList').onchange = event => {
     const checkbox = event.target.closest('[data-result]');
     if (!checkbox) return;
     const index = Number(checkbox.dataset.result);
