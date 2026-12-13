@@ -250,6 +250,15 @@ async function verifyLedger() {
   assert.equal(gaps[0].missing, 49.5);
   assert.equal(gaps[0].before.id, 'sms-b-0');
   assert.equal(findGaps(ledger, [gaps[0].key]).length, 0);
+  // Two cards on one balance: the other card's purchase in between is not a missing message.
+  const card = (id, cardNo, due, balance, time) => ({ id, source: 'sms_auto', type: 'deduct', card: cardNo, dueSAR: due, fixedSAR: due, remainingBalanceSAR: balance, operationDate: `20/05/26 ${time}` });
+  const shared = [card('a1', '*1', 10, 1000, '10:00'), card('b1', '*2', 30, 970, '10:05'), card('a2', '*1', 10, 960, '10:10')];
+  assert.equal(findGaps(shared).length, 0);
+  // What the other card does not explain is still reported.
+  const short = findGaps([shared[0], shared[1], { ...shared[2], remainingBalanceSAR: 910 }]);
+  assert.deepEqual(short.map(gap => gap.missing), [50]);
+  // A separate balance (far outside the range) changes nothing.
+  assert.equal(findGaps([shared[0], { ...shared[1], remainingBalanceSAR: 5000 }, shared[2]])[0].missing, 30);
   // Top-ups raise the balance: not a missing message.
   assert.equal(findGaps([...rows, { ...ledger[2], remainingBalanceSAR: 900 }]).length, 0);
 }

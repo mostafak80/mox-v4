@@ -112,6 +112,7 @@ export function findGaps(history, dismissed = []) {
     if (!chains.has(key)) chains.set(key, []);
     chains.get(key).push(row);
   }
+  const pool = [...chains.values()].flat();
   const gaps = [];
   for (const rows of chains.values()) {
     // Within the same minute the balance only goes down, so the higher balance came first.
@@ -120,9 +121,15 @@ export function findGaps(history, dismissed = []) {
       const before = rows[index - 1], after = rows[index];
       const due = number(after.dueSAR);
       if (due === null) continue;
-      const missing = round(number(before.remainingBalanceSAR) - due - number(after.remainingBalanceSAR));
+      // Cards can spend from one balance. Another card's purchase made in between, whose
+      // balance falls between these two, came out of the same money: it is not missing.
+      const high = number(before.remainingBalanceSAR), low = number(after.remainingBalanceSAR);
+      const others = pool.filter(row => !rows.includes(row) && number(row.remainingBalanceSAR) < high && number(row.remainingBalanceSAR) > low
+        && operationMoment(row).time >= operationMoment(before).time && operationMoment(row).time <= operationMoment(after).time);
+      const otherCards = round(others.reduce((sum, row) => sum + (number(row.dueSAR) ?? number(row.fixedSAR) ?? 0), 0));
+      const missing = round(high - due - low - otherCards);
       const key = `${before.id}>${after.id}`;
-      if (missing > 0.05 && !skip.has(key)) gaps.push({ key, before, after, missing });
+      if (missing > 0.05 && !skip.has(key)) gaps.push({ key, before, after, missing, otherCards });
     }
   }
   return gaps.sort((a, b) => compareOperations(b.after, a.after));

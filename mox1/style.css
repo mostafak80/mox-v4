@@ -343,6 +343,7 @@ dialog::backdrop { background: #070e20b8; }
 .gap-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .gap-list li { display: grid; gap: 3px; padding: 8px 10px; border: 1px solid #4d2c3b; border-radius: 10px; background: #1a1420; font-size: .84rem; line-height: 1.8; }
 .gap-missing { color: #ffd0da; font-weight: 800; }
+.gap-math { color: var(--muted); font-size: .78rem; }
 .gap-list .text-button { justify-self: start; min-height: 34px; color: var(--muted); font-size: .8rem; }
 
 /* Low balance alert */
