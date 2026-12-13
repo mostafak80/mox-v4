@@ -9,7 +9,7 @@
   <link rel="icon" href="../assets/logo.png">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css?v=32">
-  <script type="module" src="./app.js?v=32"></script>
+  <script type="module" src="./app.js?v=33"></script>
 </head>
 <body>
   <main id="mox1Workspace" class="workspace" inert>
@@ -123,7 +123,14 @@
           </div>
           <div class="list-tools">
             <label class="search-field"><span class="sr-only">ابحث في النتائج</span><input id="resultSearch" type="search" placeholder="ابحث باسم التاجر أو العملة"></label>
-            <label><span class="sr-only">ترتيب النتائج</span><select id="resultSort"><option value="">ترتيب الرسائل</option><option value="amount">المبلغ الأعلى أولًا</option><option value="merchant">ترتيب حسب التاجر</option></select></label>
+            <label><span class="sr-only">ترتيب النتائج وحالة الحفظ</span><select id="resultSort">
+              <optgroup label="الترتيب">
+                <option value="">ترتيب الرسائل</option><option value="amount">المبلغ الأعلى أولًا</option><option value="merchant">ترتيب حسب التاجر</option>
+              </optgroup>
+              <optgroup label="حالة الحفظ">
+                <option value="saved">المحفوظة فقط</option><option value="unsaved">غير المحفوظة فقط</option>
+              </optgroup>
+            </select></label>
             <button id="selectEligible" class="text-button" type="button">حدد النتائج الجديدة</button>
             <button id="clearSelection" class="text-button" type="button">إلغاء التحديد</button>
             <button id="exportResults" class="text-button" type="button">تنزيل النتائج CSV</button>

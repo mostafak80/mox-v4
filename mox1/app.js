@@ -3,7 +3,7 @@ import {
   messageKey, operationDateText, operationMoment, parseMessages, parseOperationDate, round, searchText, summarize
 } from './engine.js?v=32';
 import { cleanPrefs, createBackup, loadWorkspace, mergeBackup, newId, readBackup, updateWorkspace } from './storage.js?v=32';
-import { findGaps, historyRow, inboxRows, isRecorded, recordedOccurrences } from './ledger.js?v=32';
+import { findGaps, historyRow, inboxRows, isRecorded, recordedOccurrences } from './ledger.js?v=33';
 import { parseProviderRates, PUBLIC_RATES_URL, requestRates, validateMarketRates } from './market-rates.js';
 import { acknowledgeCloudRecords, applyCloudRecords, seedCloudState, trackCloudChanges } from './sync-state.js?v=25';
 
@@ -483,8 +483,10 @@ function results() {
 
 const canSave = row => !row.saved && Number.isFinite(row.fixed_sar) && row.fixed_sar >= 0;
 
-function selectNew() {
-  selected = new Set(results().filter(row => canSave(row) && !row.isDuplicate && !row.beforeCheckpoint).map(row => row.index));
+function selectNew({ includeBeforeCheckpoint = false } = {}) {
+  selected = new Set(results()
+    .filter(row => canSave(row) && !row.isDuplicate && (includeBeforeCheckpoint || !row.beforeCheckpoint))
+    .map(row => row.index));
 }
 
 function updateSelection(rows = results()) {
@@ -570,8 +572,11 @@ function pageSlice(kind, records) {
 
 function filterResults(rows) {
   const query = searchText($('resultSearch').value);
-  const filtered = rows.filter(row => matchesQuery(query, row.merchant, row.currency, row.card, row.date, row.amount));
   const order = $('resultSort').value;
+  const filtered = rows.filter(row => {
+    if ((order === 'saved' && !row.saved) || (order === 'unsaved' && row.saved)) return false;
+    return matchesQuery(query, row.merchant, row.currency, row.card, row.date, row.amount);
+  });
   if (order === 'amount') filtered.sort((a, b) => (b.fixed_sar ?? -1) - (a.fixed_sar ?? -1));
   if (order === 'merchant') filtered.sort((a, b) => String(a.merchant).localeCompare(b.merchant, 'ar'));
   return filtered;
@@ -595,7 +600,7 @@ function renderResults() {
     $('resultCheckpoint').innerHTML = `${older} عملية تاريخها قبل آخر خصم مسجّل (<bdi class="stamp" dir="ltr">${esc(bankDateText(last))}</bdi>)، فمتحددتش تلقائيًا. حددها بنفسك لو محتاج تسجلها.`;
   }
   const filtered = filterResults(rows);
-  $('resultList').innerHTML = pageSlice('result', filtered).map(resultMarkup).join('') || '<p>مفيش عمليات مطابقة للبحث.</p>';
+  $('resultList').innerHTML = pageSlice('result', filtered).map(resultMarkup).join('') || '<p>مفيش عمليات مطابقة للاختيار الحالي.</p>';
   $('exportResults').disabled = !filtered.length;
   updateSelection(rows);
 }
@@ -1248,7 +1253,14 @@ function bindEvents() {
     else selected.delete(index);
     updateSelection();
   };
-  $('selectEligible').onclick = () => { selectNew(); renderResults(); };
+  $('selectEligible').onclick = () => {
+    selectNew({ includeBeforeCheckpoint: true });
+    if ($('resultSort').value === 'saved') {
+      $('resultSort').value = 'unsaved';
+      pages.result = 1;
+    }
+    renderResults();
+  };
   $('clearSelection').onclick = () => { selected.clear(); renderResults(); };
   $('reviewSelection').onclick = () => scrollTo($('saveBar'));
   $('saveSelection').onclick = saveSelection;

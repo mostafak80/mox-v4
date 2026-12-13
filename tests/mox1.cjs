@@ -186,7 +186,7 @@ async function verifyForeignAmounts() {
 }
 
 async function verifyLedger() {
-  const { inboxRows, findGaps } = await import('../mox1/ledger.js');
+  const { inboxRows, findGaps, isRecorded, recordedOccurrences } = await import('../mox1/ledger.js');
   const { DEFAULT_SETTINGS, FALLBACK_RATES } = await import('../mox1/engine.js');
   const sms = (amount, due, balance, time, card = 1234) => `شراء إنترنت
 عبر: *${card}, Visa
@@ -225,6 +225,11 @@ async function verifyLedger() {
   assert.equal(inboxRows([same(400), same(380), same(360)], [], options).rows.length, 3);
   const { remainingBalanceSAR, ...legacyRow } = firstOnly[0];
   assert.equal(inboxRows([same(400)], [legacyRow], options).rows.length, 0, 'old row without balance still blocks a re-paste');
+  const recorded = recordedOccurrences(firstOnly);
+  assert.equal(isRecorded(recorded, { ...firstOnly[0], duplicateCount: 2 }), true);
+  assert.equal(isRecorded(recorded, { ...firstOnly[0], remainingBalanceSAR: 380 }), false);
+  assert.equal(isRecorded(recorded, legacyRow), true);
+  assert.equal(isRecorded(recordedOccurrences([legacyRow]), firstOnly[0]), true);
   // Unknown currencies wait for review instead of being guessed.
   const euro = inboxRows([{ id: 'e', text: 'شراء إنترنت\nب: 5 EUR\nمن: X\nفى: 20/05/26 11:00', receivedAt: '1' }], [], options);
   assert.equal(euro.rows.length, 0);
@@ -408,7 +413,7 @@ async function run() {
     const first = sample.split('\n\n')[0];
     await element('messages').fill(`${first} ${barePurchase(18.57, '02:24')}\n\n${sample.split('\n\n')[1]}`);
     await frame.getByRole('button', { name: 'تحويل الرسائل', exact: true }).click();
-    assert.match(await element('selectionMeta').textContent(), /2 مختارة من 3/);
+    await element('selectionMeta').filter({ hasText: /2 مختارة من 3/ }).waitFor();
     assert.equal(await frame.locator('[data-result="1"]').isDisabled(), true);
     await frame.locator('[data-result-currency="1"]').selectOption('SAR');
     await element('selectionMeta').filter({ hasText: '3 مختارة من 3' }).waitFor();
@@ -416,6 +421,7 @@ async function run() {
     await element('tab-convert').click();
     await element('messages').fill(`نص غير قابل للتحويل\n\n${sample}\n\n${first}`);
     await frame.getByRole('button', { name: 'تحويل الرسائل', exact: true }).click();
+    await element('skippedSummary').filter({ hasText: /1 نص/ }).waitFor();
     assert.match(await element('selectionMeta').textContent(), /2 مختارة من 3/);
     assert.match(await element('skippedSummary').textContent(), /1 نص/);
     assert.equal(await frame.locator('[data-result="2"]').isChecked(), false);
@@ -435,6 +441,25 @@ async function run() {
 
     await element('tab-results').click();
     assert.equal(await frame.locator('[data-result="0"]').isDisabled(), true);
+    await element('tab-convert').click();
+    const sameMinute = first.replace('484.85 SAR', '469.70 SAR');
+    const older = first.replace('22:07', '21:57').replace('484.85 SAR', '499.00 SAR');
+    await element('messages').fill([first, first, sameMinute, older, barePurchase(2.10, '22:27')].join('\n'));
+    await frame.getByRole('button', { name: 'تحويل الرسائل', exact: true }).click();
+    await element('selectionMeta').filter({ hasText: /1 مختارة من 5/ }).waitFor();
+    await element('resultSort').selectOption('saved');
+    assert.equal(await frame.locator('[data-result]').count(), 2);
+    assert.equal(await frame.locator('[data-result="0"]').isDisabled(), true);
+    assert.equal(await frame.locator('[data-result="1"]').isDisabled(), true);
+    await element('selectEligible').click();
+    assert.equal(await element('resultSort').inputValue(), 'unsaved');
+    assert.equal(await frame.locator('[data-result]').count(), 3);
+    assert.equal(await frame.locator('[data-result="2"]').isChecked(), true);
+    assert.equal(await frame.locator('[data-result="3"]').isChecked(), true);
+    assert.equal(await frame.locator('[data-result="4"]').isDisabled(), true);
+    assert.match(await element('selectionMeta').textContent(), /2 مختارة من 5/);
+    await element('resultSort').selectOption('merchant');
+    assert.equal(await frame.locator('[data-result]').count(), 5);
     await element('tab-history').click();
     await frame.locator('#pane-history [data-open-manual="balance"]').click();
     await element('manualAmount').fill('100');

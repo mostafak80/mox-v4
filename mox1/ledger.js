@@ -5,21 +5,29 @@ import {
 // Ledger rows that came from a bank message (pasted and saved, or sent by the iPhone Shortcut).
 export const MESSAGE_SOURCES = new Set(['save_button', 'sms_auto']);
 
+function rememberOccurrence(saved, entry) {
+  for (const [index, key] of [[saved.byMessage, messageKey(entry)], [saved.byIdentity, identity(entry)]]) {
+    if (!index.has(key)) index.set(key, new Set());
+    index.get(key).add(entry.duplicateCount || 1);
+  }
+}
+
 export function recordedOccurrences(history) {
-  const saved = new Map();
+  const saved = { byMessage: new Map(), byIdentity: new Map() };
   for (const entry of history) {
-    if (!MESSAGE_SOURCES.has(entry.source)) continue;
-    const key = messageKey(entry);
-    if (!saved.has(key)) saved.set(key, new Set());
-    saved.get(key).add(entry.duplicateCount || 1);
+    if (MESSAGE_SOURCES.has(entry.source)) rememberOccurrence(saved, entry);
   }
   return saved;
 }
 
 export function isRecorded(saved, entry) {
   const ordinal = entry.duplicateCount || 1;
-  // Rows saved before the balance was part of the key are stored under the plain identity.
-  const recorded = saved.get(messageKey(entry)) ?? (number(entry.remaining_balance_sar) === null ? undefined : saved.get(identity(entry)));
+  const balance = number(entry.remaining_balance_sar ?? entry.remainingBalanceSAR);
+  const exact = saved.byMessage.get(messageKey(entry));
+  if (exact && balance !== null) return true;
+  // Fall back to the transaction details only when one side lacks a bank balance.
+  const fallback = balance === null ? saved.byIdentity : saved.byMessage;
+  const recorded = exact ?? fallback.get(identity(entry));
   return Boolean(recorded && (ordinal === 1 || recorded.has(ordinal)));
 }
 
@@ -82,9 +90,7 @@ export function inboxRows(messages, history, { settings, rates, now = new Date()
         id, batchId: `sms-${message.id}`, source: 'sms_auto', type: 'deduct', savedAt, savedDay, sarToEGPRate: settings.sarToEgp
       }));
       ids.add(id);
-      const key = messageKey(entry);
-      if (!recorded.has(key)) recorded.set(key, new Set());
-      recorded.get(key).add(entry.duplicateCount || 1);
+      rememberOccurrence(recorded, entry);
     });
   }
   return { rows, review };
