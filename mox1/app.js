@@ -992,7 +992,7 @@ function renderAlerts(balance) {
       <ul class="gap-list">${list.slice(0, 5).map(gap => `<li>
         <span>بين ${point(gap.before)} و ${point(gap.after)}</span>
         <span class="gap-missing">ناقص حوالي <bdi dir="ltr">${money(gap.missing)} SAR</bdi> · بطاقة <bdi>${esc(gap.after.card || '—')}</bdi></span>
-        <span class="gap-math">الرصيد نزل من <bdi dir="ltr">${money(gap.before.remainingBalanceSAR)}</bdi> لـ <bdi dir="ltr">${money(gap.after.remainingBalanceSAR)}</bdi>، والمسجّل <bdi dir="ltr">${money(number(gap.after.dueSAR) + gap.otherCards)}</bdi></span>
+        <span class="gap-math">الرصيد نزل من <bdi dir="ltr">${money(gap.before.remainingBalanceSAR)}</bdi> لـ <bdi dir="ltr">${money(gap.after.remainingBalanceSAR)}</bdi>، والمسجّل <bdi dir="ltr">${money(number(gap.after.dueSAR))}</bdi></span>
         <button class="text-button" type="button" data-dismiss-gap="${esc(gap.key)}">مش ناقصة، تجاهل</button>
       </li>`).join('')}</ul>`;
   }

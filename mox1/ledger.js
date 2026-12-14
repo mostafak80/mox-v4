@@ -102,6 +102,33 @@ export function inboxRows(messages, history, { settings, rates, now = new Date()
  * before a purchase, minus what it cost, is more than the balance after it, a
  * deduction between the two messages never reached the ledger.
  */
+// Within the same minute the balance only goes down, so the higher balance came first.
+const byBalanceOrder = (a, b) => compareOperations(a, b) || number(b.remainingBalanceSAR) - number(a.remainingBalanceSAR);
+
+// Cards can spend from one balance. A card whose purchase lands, in both time and balance,
+// between two purchases of another shares its money, so the two form one chain.
+// Checking them separately would report the same drop once per card.
+function mergeSharedBalances(chains) {
+  chains.forEach(rows => rows.sort(byBalanceOrder));
+  const interleaved = (rows, other) => rows.some((after, index) => {
+    if (!index) return false;
+    const before = rows[index - 1];
+    const high = number(before.remainingBalanceSAR), low = number(after.remainingBalanceSAR);
+    return other.some(row => number(row.remainingBalanceSAR) < high && number(row.remainingBalanceSAR) > low
+      && operationMoment(row).time >= operationMoment(before).time && operationMoment(row).time <= operationMoment(after).time);
+  });
+  const merged = [...chains];
+  for (let i = 0; i < merged.length; i++) {
+    for (let j = i + 1; j < merged.length; j++) {
+      if (!interleaved(merged[i], merged[j]) && !interleaved(merged[j], merged[i])) continue;
+      merged[i] = [...merged[i], ...merged[j]].sort(byBalanceOrder);
+      merged.splice(j, 1);
+      j = i; // the bigger chain may now overlap one already passed
+    }
+  }
+  return merged;
+}
+
 export function findGaps(history, dismissed = []) {
   const skip = new Set(dismissed);
   const chains = new Map();
@@ -112,24 +139,15 @@ export function findGaps(history, dismissed = []) {
     if (!chains.has(key)) chains.set(key, []);
     chains.get(key).push(row);
   }
-  const pool = [...chains.values()].flat();
   const gaps = [];
-  for (const rows of chains.values()) {
-    // Within the same minute the balance only goes down, so the higher balance came first.
-    rows.sort((a, b) => compareOperations(a, b) || number(b.remainingBalanceSAR) - number(a.remainingBalanceSAR));
+  for (const rows of mergeSharedBalances([...chains.values()])) {
     for (let index = 1; index < rows.length; index++) {
       const before = rows[index - 1], after = rows[index];
       const due = number(after.dueSAR);
       if (due === null) continue;
-      // Cards can spend from one balance. Another card's purchase made in between, whose
-      // balance falls between these two, came out of the same money: it is not missing.
-      const high = number(before.remainingBalanceSAR), low = number(after.remainingBalanceSAR);
-      const others = pool.filter(row => !rows.includes(row) && number(row.remainingBalanceSAR) < high && number(row.remainingBalanceSAR) > low
-        && operationMoment(row).time >= operationMoment(before).time && operationMoment(row).time <= operationMoment(after).time);
-      const otherCards = round(others.reduce((sum, row) => sum + (number(row.dueSAR) ?? number(row.fixedSAR) ?? 0), 0));
-      const missing = round(high - due - low - otherCards);
+      const missing = round(number(before.remainingBalanceSAR) - due - number(after.remainingBalanceSAR));
       const key = `${before.id}>${after.id}`;
-      if (missing > 0.05 && !skip.has(key)) gaps.push({ key, before, after, missing, otherCards });
+      if (missing > 0.05 && !skip.has(key)) gaps.push({ key, before, after, missing });
     }
   }
   return gaps.sort((a, b) => compareOperations(b.after, a.after));

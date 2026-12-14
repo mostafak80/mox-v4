@@ -259,6 +259,10 @@ async function verifyLedger() {
   assert.deepEqual(short.map(gap => gap.missing), [50]);
   // A separate balance (far outside the range) changes nothing.
   assert.equal(findGaps([shared[0], { ...shared[1], remainingBalanceSAR: 5000 }, shared[2]])[0].missing, 30);
+  // Three cards interleaved on one balance: one missing purchase is reported once, not per card.
+  const three = [card('x1', '*1', 5, 1000, '11:00'), card('y1', '*2', 5, 995, '11:01'), card('z1', '*3', 5, 990, '11:02'),
+    card('x2', '*1', 5, 985, '11:03'), card('y2', '*2', 5, 940, '11:04'), card('z2', '*3', 5, 935, '11:05')];
+  assert.deepEqual(findGaps(three).map(gap => gap.missing), [40]);
   // Top-ups raise the balance: not a missing message.
   assert.equal(findGaps([...rows, { ...ledger[2], remainingBalanceSAR: 900 }]).length, 0);
 }
