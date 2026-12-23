@@ -962,14 +962,47 @@ async function refreshRates() {
 }
 
 // ---------- Alerts: low balance and balance gaps (missing bank messages) ----------
+function pendingGaps(current) {
+  const { dismissedGaps, gapsIgnoredThrough } = cleanPrefs(current.prefs);
+  const recorded = new Set(current.history.map(row => row.id));
+  return findGaps(current.history, dismissedGaps).filter(gap =>
+    !recorded.has('gap-' + encodeURIComponent(gap.key)) &&
+    (gapsIgnoredThrough === null || operationMoment(gap.after).time > gapsIgnoredThrough));
+}
+
+async function addMissingDeduction(button) {
+  const gap = gaps().find(item => item.key === button.dataset.addGap);
+  if (!gap || button.disabled || !confirm(`راجعت رسائل البنك؟ هيتسجّل خصم يدوي بقيمة ${money(gap.missing)} ريال بتاريخ العملية التانية. تأكيد الخصم؟`)) return;
+  button.disabled = true;
+  let added = false;
+  const saved = await commit(current => {
+    const match = pendingGaps(current).find(item => item.key === gap.key && item.missing === gap.missing);
+    if (!match) return current;
+    const id = 'gap-' + encodeURIComponent(match.key);
+    const note = 'خصم ناقص بين رسالتين';
+    const row = {
+      id, batchId: id, source: 'manual', type: 'deduct', savedAt: new Date().toISOString(),
+      savedDay: operationMoment(match.after).day, operationDate: match.after.operationDate,
+      merchant: note, note, card: match.after.card || '', currency: 'SAR',
+      amount: match.missing, fixedSAR: match.missing
+    };
+    added = true;
+    return { ...current, history: [...current.history, row] };
+  });
+  button.disabled = false;
+  if (!saved) return;
+  renderBalance();
+  renderHistory();
+  notify(added ? `تم تسجيل خصم ${money(gap.missing)} ريال.` : 'الفرق اتغيّر أو اتسجّل قبل كده. مفيش خصم جديد.');
+}
+
 let gapCache;
 
 function gaps() {
   const dismissed = state.prefs.dismissedGaps;
   const through = state.prefs.gapsIgnoredThrough;
   if (gapCache?.history !== state.history || gapCache.dismissed !== dismissed || gapCache.through !== through) {
-    const list = findGaps(state.history, dismissed);
-    gapCache = { history: state.history, dismissed, through, list: through === null ? list : list.filter(gap => operationMoment(gap.after).time > through) };
+    gapCache = { history: state.history, dismissed, through, list: pendingGaps(state) };
   }
   return gapCache.list;
 }
@@ -993,7 +1026,10 @@ function renderAlerts(balance) {
         <span>بين ${point(gap.before)} و ${point(gap.after)}</span>
         <span class="gap-missing">ناقص حوالي <bdi dir="ltr">${money(gap.missing)} SAR</bdi> · بطاقة <bdi>${esc(gap.after.card || '—')}</bdi></span>
         <span class="gap-math">الرصيد نزل من <bdi dir="ltr">${money(gap.before.remainingBalanceSAR)}</bdi> لـ <bdi dir="ltr">${money(gap.after.remainingBalanceSAR)}</bdi>، والمسجّل <bdi dir="ltr">${money(number(gap.after.dueSAR))}</bdi></span>
-        <button class="text-button" type="button" data-dismiss-gap="${esc(gap.key)}">مش ناقصة، تجاهل</button>
+        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between">
+          <button class="button primary" type="button" data-add-gap="${esc(gap.key)}">＋ إضافة الخصم الناقص</button>
+          <button class="text-button" type="button" data-dismiss-gap="${esc(gap.key)}">مش ناقصة، تجاهل</button>
+        </div>
       </li>`).join('')}</ul>`;
   }
   if (window.parent !== window) {
@@ -1292,6 +1328,8 @@ function bindEvents() {
   document.addEventListener('click', async event => {
     if (event.target.closest('[data-copy-checkpoint]')) copyCheckpoint();
     if (event.target.closest('[data-show-last]')) showLastDeduct();
+    const addGap = event.target.closest('[data-add-gap]');
+    if (addGap) return addMissingDeduction(addGap);
     const gap = event.target.closest('[data-dismiss-gap]');
     if (gap && await savePrefs(prefs => ({ dismissedGaps: [...prefs.dismissedGaps, gap.dataset.dismissGap] }))) renderBalance();
     if (event.target.closest('[data-dismiss-all-gaps]')) {
