@@ -1062,18 +1062,18 @@ function pendingGaps(current) {
     (gapsIgnoredThrough === null || operationMoment(gap.after).time > gapsIgnoredThrough));
 }
 
-async function addMissingAmount(button) {
+async function recordMissingDeduction(button) {
   const gap = gaps().find(item => item.key === button.dataset.addGap);
-  if (!gap || button.disabled || !confirm(`راجعت رسائل البنك؟ رصيدك هيزيد بمبلغ ${money(gap.missing)} ريال بتاريخ العملية التانية. تأكيد الإضافة؟`)) return;
+  if (!gap || button.disabled || !confirm(`راجعت رسائل البنك؟ هيتخصم من رصيدك ${money(gap.missing)} ريال بتاريخ العملية التانية. تأكيد الخصم؟`)) return;
   button.disabled = true;
   let added = false;
   const saved = await commit(current => {
     const match = pendingGaps(current).find(item => item.key === gap.key && item.missing === gap.missing);
     if (!match) return current;
     const id = 'gap-' + encodeURIComponent(match.key);
-    const note = 'إضافة المبلغ الناقص';
+    const note = 'خصم المبلغ الناقص';
     const row = {
-      id, batchId: id, source: 'manual', type: 'add', savedAt: new Date().toISOString(),
+      id, batchId: id, source: 'manual', type: 'deduct', savedAt: new Date().toISOString(),
       savedDay: operationMoment(match.after).day, operationDate: match.after.operationDate,
       merchant: note, note, card: match.after.card || '', currency: 'SAR',
       amount: match.missing, fixedSAR: match.missing
@@ -1085,7 +1085,7 @@ async function addMissingAmount(button) {
   if (!saved) return;
   renderBalance();
   renderHistory();
-  notify(added ? `تمت إضافة ${money(gap.missing)} ريال للرصيد.` : 'الفرق اتغيّر أو اتسجّل قبل كده. مفيش إضافة جديدة.');
+  notify(added ? `تم خصم ${money(gap.missing)} ريال من الرصيد.` : 'الفرق اتغيّر أو اتسجّل قبل كده. مفيش خصم جديد.');
 }
 
 let gapCache;
@@ -1113,13 +1113,13 @@ function renderAlerts(balance) {
     const point = row => `<b>${esc(row.merchant || 'عملية')}</b> <bdi class="stamp" dir="ltr">${esc(bankDateText(row))}</bdi>`;
     panel.innerHTML = `<div class="spot-head"><h2 id="gapTitle">غالبًا فيه رسالة خصم ناقصة</h2><span class="spot-age">${list.length}</span></div>
       ${list.length > 1 ? `<button class="button secondary gap-all" type="button" data-dismiss-all-gaps>مش ناقصة، تجاهل الكل (${list.length})</button>` : ''}
-      <p>رصيد البنك في الرسائل دي نازل أكتر من المبالغ المسجلة. راجع رسائلك قبل الإضافة. الزر هيزوّد رصيدك بقيمة الفرق.</p>
+      <p>رصيد البنك في الرسائل دي نازل أكتر من المبالغ المسجلة. راجع رسائلك قبل التأكيد. الزر هيخصم الفرق من رصيدك.</p>
       <ul class="gap-list">${list.slice(0, 5).map(gap => `<li>
         <span>بين ${point(gap.before)} و ${point(gap.after)}</span>
         <span class="gap-missing">ناقص حوالي <bdi dir="ltr">${money(gap.missing)} SAR</bdi> · بطاقة <bdi>${esc(gap.after.card || '—')}</bdi></span>
         <span class="gap-math">الرصيد نزل من <bdi dir="ltr">${money(gap.before.remainingBalanceSAR)}</bdi> لـ <bdi dir="ltr">${money(gap.after.remainingBalanceSAR)}</bdi>، والمسجّل <bdi dir="ltr">${money(number(gap.after.dueSAR))}</bdi></span>
         <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between">
-          <button class="button primary" type="button" data-add-gap="${esc(gap.key)}">＋ إضافة المبلغ الناقص</button>
+          <button class="button primary" type="button" data-add-gap="${esc(gap.key)}">− خصم المبلغ الناقص</button>
           <button class="text-button" type="button" data-dismiss-gap="${esc(gap.key)}">مش ناقصة، تجاهل</button>
         </div>
       </li>`).join('')}</ul>`;
@@ -1421,7 +1421,7 @@ function bindEvents() {
     if (event.target.closest('[data-copy-checkpoint]')) copyCheckpoint();
     if (event.target.closest('[data-show-last]')) showLastDeduct();
     const addGap = event.target.closest('[data-add-gap]');
-    if (addGap) return addMissingAmount(addGap);
+    if (addGap) return recordMissingDeduction(addGap);
     const gap = event.target.closest('[data-dismiss-gap]');
     if (gap && await savePrefs(prefs => ({ dismissedGaps: [...prefs.dismissedGaps, gap.dataset.dismissGap] }))) renderBalance();
     if (event.target.closest('[data-dismiss-all-gaps]')) {
