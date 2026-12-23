@@ -230,15 +230,107 @@ function scrollTo(element = $('mox1Workspace')) {
   element.scrollIntoView({ block: 'start' });
 }
 
-function commit(update, { track = true } = {}) {
+const undoSteps = [], redoSteps = [];
+let movingStep = false;
+const sameValue = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+function balanceStep(before, after) {
+  const changes = [];
+  for (const field of ['history', 'deletedStack']) {
+    if (before[field] === after[field]) continue;
+    const old = new Map(before[field].map(row => [row.id, row]));
+    const next = new Map(after[field].map(row => [row.id, row]));
+    const ids = [...new Set([...old.keys(), ...next.keys()])].filter(id => !sameValue(old.get(id), next.get(id)));
+    if (!ids.length) continue;
+    const touched = new Set(ids);
+    const positions = rows => rows.flatMap((row, index) => touched.has(row.id) ? [[index, row]] : []);
+    changes.push({ field, touched, from: positions(before[field]), to: positions(after[field]) });
+  }
+  return changes;
+}
+
+function replayBalance(current, changes, forward) {
+  const next = { ...current };
+  for (const { field, touched, from, to } of changes) {
+    const expected = new Map((forward ? from : to).map(([, row]) => [row.id, row]));
+    const actual = new Map(current[field].map(row => [row.id, row]));
+    for (const id of touched) if (!sameValue(expected.get(id), actual.get(id))) return null;
+    const rows = current[field].filter(row => !touched.has(row.id));
+    for (const [index, row] of forward ? to : from) rows.splice(index, 0, row);
+    next[field] = rows;
+  }
+  return next;
+}
+
+function renderStepButtons() {
+  if (!$('balanceUndo')) return;
+  $('balanceUndo').disabled = movingStep || !undoSteps.length;
+  $('balanceRedo').disabled = movingStep || !redoSteps.length;
+}
+
+async function moveBalanceStep(forward) {
+  const source = forward ? redoSteps : undoSteps;
+  if (movingStep || !source.length) return;
+  movingStep = true;
+  renderStepButtons();
+  let applied = false;
+  const step = source.at(-1);
+  const saved = await commit(current => {
+    const next = source.at(-1) === step && replayBalance(current, step, forward);
+    applied = Boolean(next);
+    return next || current;
+  }, { record: false });
+  movingStep = false;
+  if (saved && applied) {
+    source.pop();
+    (forward ? undoSteps : redoSteps).push(step);
+    notify(forward ? 'تمت إعادة العملية.' : 'تم التراجع عن العملية.');
+  } else if (saved) {
+    source.length = 0;
+    notify('السجل اتغيّر. مفيش عملية اتعدّلت.', 'error');
+  }
+  renderStepButtons();
+  renderBalance();
+  renderHistory();
+  if (activeTab === 'results') renderResults();
+}
+
+function installStepButtons() {
+  const bar = document.createElement('div');
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'تعديلات سجل الرصيد');
+  bar.style.cssText = 'display:flex;justify-content:center;gap:8px;margin:10px 0;flex-wrap:wrap';
+  for (const [forward, label] of [[false, 'تراجع'], [true, 'إعادة']]) {
+    const button = document.createElement('button');
+    button.id = forward ? 'balanceRedo' : 'balanceUndo';
+    button.type = 'button';
+    button.className = 'button secondary';
+    button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;flex:1;max-width:170px';
+    button.innerHTML = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:scaleX(${forward ? 1 : -1})"><path d="M9 4 3 10l6 6M3 10h11a7 7 0 0 1 7 7v3"/></svg>${label}`;
+    button.onclick = () => moveBalanceStep(forward);
+    bar.append(button);
+  }
+  document.querySelector('.tabs').before(bar);
+  renderStepButtons();
+}
+
+function commit(update, { track = true, record = track } = {}) {
   const write = writeQueue.then(async () => {
     try {
+      let step;
       state = await updateWorkspace(stored => {
         const current = stored ? { prefs: cleanPrefs(), ...stored } : state;
-        if (!cloud || !track) return update(current);
-        const before = seedCloudState(current, DEFAULT_SETTINGS);
-        return trackCloudChanges(before, update(before), { at: Date.now(), id: newId() });
+        const before = cloud && track ? seedCloudState(current, DEFAULT_SETTINGS) : current;
+        const after = update(before);
+        if (record) step = balanceStep(before, after);
+        return cloud && track ? trackCloudChanges(before, after, { at: Date.now(), id: newId() }) : after;
       });
+      if (step?.length) {
+        undoSteps.push(step);
+        if (undoSteps.length > 30) undoSteps.shift();
+        redoSteps.length = 0;
+        renderStepButtons();
+      }
       return true;
     } catch (error) {
       console.error('[mox 1] Local save failed', error);
@@ -970,18 +1062,18 @@ function pendingGaps(current) {
     (gapsIgnoredThrough === null || operationMoment(gap.after).time > gapsIgnoredThrough));
 }
 
-async function addMissingDeduction(button) {
+async function addMissingAmount(button) {
   const gap = gaps().find(item => item.key === button.dataset.addGap);
-  if (!gap || button.disabled || !confirm(`راجعت رسائل البنك؟ هيتسجّل خصم يدوي بقيمة ${money(gap.missing)} ريال بتاريخ العملية التانية. تأكيد الخصم؟`)) return;
+  if (!gap || button.disabled || !confirm(`راجعت رسائل البنك؟ رصيدك هيزيد بمبلغ ${money(gap.missing)} ريال بتاريخ العملية التانية. تأكيد الإضافة؟`)) return;
   button.disabled = true;
   let added = false;
   const saved = await commit(current => {
     const match = pendingGaps(current).find(item => item.key === gap.key && item.missing === gap.missing);
     if (!match) return current;
     const id = 'gap-' + encodeURIComponent(match.key);
-    const note = 'خصم ناقص بين رسالتين';
+    const note = 'إضافة المبلغ الناقص';
     const row = {
-      id, batchId: id, source: 'manual', type: 'deduct', savedAt: new Date().toISOString(),
+      id, batchId: id, source: 'manual', type: 'add', savedAt: new Date().toISOString(),
       savedDay: operationMoment(match.after).day, operationDate: match.after.operationDate,
       merchant: note, note, card: match.after.card || '', currency: 'SAR',
       amount: match.missing, fixedSAR: match.missing
@@ -993,7 +1085,7 @@ async function addMissingDeduction(button) {
   if (!saved) return;
   renderBalance();
   renderHistory();
-  notify(added ? `تم تسجيل خصم ${money(gap.missing)} ريال.` : 'الفرق اتغيّر أو اتسجّل قبل كده. مفيش خصم جديد.');
+  notify(added ? `تمت إضافة ${money(gap.missing)} ريال للرصيد.` : 'الفرق اتغيّر أو اتسجّل قبل كده. مفيش إضافة جديدة.');
 }
 
 let gapCache;
@@ -1021,13 +1113,13 @@ function renderAlerts(balance) {
     const point = row => `<b>${esc(row.merchant || 'عملية')}</b> <bdi class="stamp" dir="ltr">${esc(bankDateText(row))}</bdi>`;
     panel.innerHTML = `<div class="spot-head"><h2 id="gapTitle">غالبًا فيه رسالة خصم ناقصة</h2><span class="spot-age">${list.length}</span></div>
       ${list.length > 1 ? `<button class="button secondary gap-all" type="button" data-dismiss-all-gaps>مش ناقصة، تجاهل الكل (${list.length})</button>` : ''}
-      <p>رصيد البنك في الرسائل دي نازل أكتر من المبالغ المسجلة. دوّر في رسائلك على خصم بين العمليتين وضيفه.</p>
+      <p>رصيد البنك في الرسائل دي نازل أكتر من المبالغ المسجلة. راجع رسائلك قبل الإضافة. الزر هيزوّد رصيدك بقيمة الفرق.</p>
       <ul class="gap-list">${list.slice(0, 5).map(gap => `<li>
         <span>بين ${point(gap.before)} و ${point(gap.after)}</span>
         <span class="gap-missing">ناقص حوالي <bdi dir="ltr">${money(gap.missing)} SAR</bdi> · بطاقة <bdi>${esc(gap.after.card || '—')}</bdi></span>
         <span class="gap-math">الرصيد نزل من <bdi dir="ltr">${money(gap.before.remainingBalanceSAR)}</bdi> لـ <bdi dir="ltr">${money(gap.after.remainingBalanceSAR)}</bdi>، والمسجّل <bdi dir="ltr">${money(number(gap.after.dueSAR))}</bdi></span>
         <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between">
-          <button class="button primary" type="button" data-add-gap="${esc(gap.key)}">＋ إضافة الخصم الناقص</button>
+          <button class="button primary" type="button" data-add-gap="${esc(gap.key)}">＋ إضافة المبلغ الناقص</button>
           <button class="text-button" type="button" data-dismiss-gap="${esc(gap.key)}">مش ناقصة، تجاهل</button>
         </div>
       </li>`).join('')}</ul>`;
@@ -1097,7 +1189,7 @@ async function processInbox() {
         const prefs = cleanPrefs({ ...cleanPrefs(current.prefs), inboxLast: { at: Date.now(), count: real.length } });
         const draft = review.length ? { ...current.draft, entries: [...current.draft.entries, ...review] } : current.draft;
         return { ...current, history: recorded ? [...current.history, ...result.rows] : current.history, draft, prefs };
-      });
+      }, { record: false });
       if (!saved) {
         inboxPending = [...batch, ...inboxPending];
         return;
@@ -1329,7 +1421,7 @@ function bindEvents() {
     if (event.target.closest('[data-copy-checkpoint]')) copyCheckpoint();
     if (event.target.closest('[data-show-last]')) showLastDeduct();
     const addGap = event.target.closest('[data-add-gap]');
-    if (addGap) return addMissingDeduction(addGap);
+    if (addGap) return addMissingAmount(addGap);
     const gap = event.target.closest('[data-dismiss-gap]');
     if (gap && await savePrefs(prefs => ({ dismissedGaps: [...prefs.dismissedGaps, gap.dataset.dismissGap] }))) renderBalance();
     if (event.target.closest('[data-dismiss-all-gaps]')) {
@@ -1391,6 +1483,7 @@ async function start() {
   selectNew();
   $('resultCount').textContent = state.draft.entries.length;
   $('resultCount').hidden = !state.draft.entries.length;
+  installStepButtons();
   bindEvents();
   renderCloudStatus();
   renderIphoneStatus();
